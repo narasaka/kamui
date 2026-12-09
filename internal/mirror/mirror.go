@@ -354,6 +354,16 @@ func (r *Running) applyPorts(ports []uint16) error {
 // SetPortPolicy replaces the effective policy and immediately reconciles the
 // currently discovered listeners. Polling discoverers rediscover first.
 func (r *Running) SetPortPolicy(policy PortPolicy) error {
+	return r.updatePortPolicy(func(PortPolicy) PortPolicy { return policy })
+}
+
+// ExcludePorts adds ranges to the current policy, keeping every rule it
+// already has, and immediately closes their forwards.
+func (r *Running) ExcludePorts(ranges []PortRange) error {
+	return r.updatePortPolicy(func(current PortPolicy) PortPolicy { return current.Excluding(ranges) })
+}
+
+func (r *Running) updatePortPolicy(update func(PortPolicy) PortPolicy) error {
 	r.reconcileMu.Lock()
 	defer r.reconcileMu.Unlock()
 	r.mu.Lock()
@@ -361,7 +371,7 @@ func (r *Running) SetPortPolicy(policy PortPolicy) error {
 		r.mu.Unlock()
 		return fmt.Errorf("mirror is closed")
 	}
-	r.portPolicy = policy
+	r.portPolicy = update(r.portPolicy)
 	r.mu.Unlock()
 	r.reconcileOnce()
 	return nil

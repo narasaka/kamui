@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +44,7 @@ func TestPlannedCommandsReturnExplicitNotImplementedErrors(t *testing.T) {
 		{name: "status", args: []string{"kamui", "status", "reyna"}, want: "status is not implemented"},
 		{name: "stop destination", args: []string{"kamui", "stop", "reyna"}, want: "stop is not implemented"},
 		{name: "stop all", args: []string{"kamui", "stop", "--all"}, want: "stop is not implemented"},
+		{name: "stop port", args: []string{"kamui", "stop", "--port", "3000", "reyna"}, want: "stop is not implemented"},
 		{name: "open", args: []string{"kamui", "open", "reyna", "http://localhost:3000"}, want: "open is not implemented"},
 		{name: "doctor", args: []string{"kamui", "doctor", "reyna"}, want: "doctor is not implemented"},
 		{name: "browsers", args: []string{"kamui", "browsers"}, want: "browsers is not implemented"},
@@ -83,7 +85,7 @@ func TestNoArgumentsShowsCommandHelp(t *testing.T) {
 		"logs              show OpenSSH background diagnostics\n",
 		"mirror            mirror remote TCP listeners on local loopback\n",
 		"status            show session status\n",
-		"stop              stop one or all sessions\n",
+		"stop              stop one or all sessions, or some of a session's ports\n",
 		"open              open URLs in a session browser\n",
 		"doctor            diagnose SSH connectivity\n",
 		"browsers          list detected supported browsers\n",
@@ -371,6 +373,118 @@ func TestPrimaryCommandAppliesPortFlagsOverHostConfiguration(t *testing.T) {
 	}
 	if got := output.String(); !strings.Contains(got, "mirrored "+fmt.Sprint(excludePort)) || !strings.Contains(got, "excluded "+fmt.Sprint(includePort)) {
 		t.Fatalf("compatibility mirror output = %q", got)
+	}
+}
+
+func TestStopPortForTheSessionOrEverySession(t *testing.T) {
+	t.Parallel()
+
+	root, err := os.MkdirTemp("/tmp", "kamui-cli-stop-port-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	once := availablePort(t)
+	always := availablePort(t)
+	for always == once {
+		always = availablePort(t)
+	}
+	layout := state.NewLayout(root)
+	manager := session.NewManagerWithOptions(session.ManagerOptions{
+		Transport:        ssh.Transport{Launcher: &testsupport.SSHLauncher{}, ReadinessTimeout: time.Second},
+		MirrorDiscoverer: cliDiscoverer{ports: []uint16{once, always}},
+		MirrorInterval:   10 * time.Millisecond,
+	})
+	t.Cleanup(func() { _ = manager.Close() })
+	server, err := controller.Start(context.Background(), layout, manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	application := kamuiapp.New(layout, nil)
+	var output bytes.Buffer
+	run := func(args ...string) error {
+		output.Reset()
+		command := cliapp.NewCommandWithApplication(application, cliapp.Streams{Out: &output, ErrOut: &output})
+		return command.Run(context.Background(), append([]string{"kamui"}, args...))
+	}
+	mirrorStatus := func() mirror.Status {
+		t.Helper()
+		status, err := application.Execute(context.Background(), kamuiapp.Request{Operation: kamuiapp.Status, Destination: "reyna"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return status.Session.Mirror
+	}
+	sorted := func(ports ...uint16) []uint16 {
+		slices.Sort(ports)
+		return ports
+	}
+
+	if err := run("reyna"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("stop", "--port", fmt.Sprint(once), "reyna"); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("Stopped mirroring port %d for reyna.\nRun `kamui reyna` again to mirror it.\n", once); output.String() != want {
+		t.Fatalf("stop --port output = %q, want %q", output.String(), want)
+	}
+	if got := mirrorStatus(); !slices.Equal(got.MirroredPorts, []uint16{always}) || !slices.Equal(got.ExcludedPorts, []uint16{once}) {
+		t.Fatalf("mirror after stopping %d for the session = %#v", once, got)
+	}
+	if _, err := os.Stat(layout.Config); !os.IsNotExist(err) {
+		t.Fatalf("stopping for the session wrote the configuration: %v", err)
+	}
+
+	if err := run("stop", "--port", fmt.Sprint(always), "--save", "reyna"); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("Stopped mirroring port %d for reyna.\nSaved in %s: later sessions to reyna skip port %d.\n", always, layout.Config, always); output.String() != want {
+		t.Fatalf("stop --port --save output = %q, want %q", output.String(), want)
+	}
+	if got := mirrorStatus(); len(got.MirroredPorts) != 0 || !slices.Equal(got.ExcludedPorts, sorted(once, always)) {
+		t.Fatalf("mirror after stopping both ports = %#v", got)
+	}
+
+	// Mirroring again resolves the policy anew: the saved port stays
+	// stopped and the session-only one comes back.
+	if err := run("reyna"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mirrorStatus(); !slices.Equal(got.MirroredPorts, []uint16{once}) || !slices.Equal(got.ExcludedPorts, []uint16{always}) {
+		t.Fatalf("mirror after mirroring again = %#v", got)
+	}
+
+	if err := run("stop", "--port", "3000", "nobody"); fmt.Sprint(err) != "no Kamui session for nobody" {
+		t.Fatalf("stop --port without a session: %v", err)
+	}
+	if err := run("stop", "--port", "3000", "--save", "nobody"); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("Saved in %s: later sessions to nobody skip port 3000.\n", layout.Config); output.String() != want {
+		t.Fatalf("stop --port --save without a session output = %q, want %q", output.String(), want)
+	}
+}
+
+func TestStopPortRejectsInvalidCombinations(t *testing.T) {
+	t.Parallel()
+
+	application := kamuiapp.New(state.NewLayout(t.TempDir()), nil)
+	for args, want := range map[string]string{
+		"stop --save reyna":           "stop --save requires --port",
+		"stop --all --port 3000":      "stop accepts either --port or --all, not both",
+		"stop --port 3000":            "requires exactly one SSH_DESTINATION",
+		"stop --port 0 reyna":         `parse --port: invalid TCP port "0"`,
+		"stop --port 3000-2000 reyna": `parse --port: port range "3000-2000" starts after it ends`,
+		"stop --port 3000 --save -x":  "flag provided but not defined",
+	} {
+		var output bytes.Buffer
+		command := cliapp.NewCommandWithApplication(application, cliapp.Streams{Out: &output, ErrOut: &output})
+		err := command.Run(context.Background(), append([]string{"kamui"}, strings.Fields(args)...))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("kamui %s: error = %v, want %q", args, err, want)
+		}
 	}
 }
 

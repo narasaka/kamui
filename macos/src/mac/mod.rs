@@ -232,6 +232,20 @@ impl Backend for MacBackend {
         });
     }
 
+    fn stop_ports(&self, destination: String, ports: Vec<u16>, save: bool, id: u64) {
+        let handle = self.handle.clone();
+        let Some(client) = self.shared.client() else {
+            update(&handle, move |m, _| {
+                m.ports_stopped(id, Err(KamuiError::ExecutableNotFound))
+            });
+            return;
+        };
+        std::thread::spawn(move || {
+            let result = client.stop_ports(&destination, &ports, save);
+            update(&handle, move |m, _| m.ports_stopped(id, result));
+        });
+    }
+
     fn set_launch_at_login(&self, enabled: bool) -> Result<bool, String> {
         native::set_launches_at_login(enabled)
     }

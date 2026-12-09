@@ -65,6 +65,21 @@ host's, run `kamui browser` (see the [CLI reference](cli.md)). **Connect** (⌘N
 host from `~/.ssh/config` or the recent list, and **Settings** (⌘,) holds the login item, the
 `kamui` executable, and **Run setup again**.
 
+### Stopping a port
+
+**Stop** beside a mirrored port stops mirroring it, and **Select** picks
+several ports, or **All**, to stop together. The services keep running on the
+host; only their ports on your Mac close. Kamui asks how long:
+
+- **This session** stops them until the session ends or you connect to that
+  host again;
+- **Always** also saves them in the host's `ports.exclude`
+  [configuration](configuration.md#saved-port-exclusions), so later sessions
+  skip them too.
+
+Stopped ports move to the session's **Not mirrored** list. To mirror an
+**Always** port again, remove it from the configuration file.
+
 While the window is open, Kamui has a Dock icon so ⌘Tab reaches it. Closing the
 window (⌘W) removes the icon; Kamui stays in the menu bar.
 

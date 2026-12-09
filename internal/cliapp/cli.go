@@ -249,10 +249,37 @@ func NewCommandWithApplication(application *kamuiapp.Application, streams Stream
 		},
 		{
 			Name:      "stop",
-			Usage:     "stop one or all sessions",
+			Usage:     "stop one or all sessions, or some of a session's ports",
 			ArgsUsage: "SSH_DESTINATION",
-			Flags:     []cli.Flag{&cli.BoolFlag{Name: "all"}},
+			Flags: []cli.Flag{
+				&cli.BoolFlag{Name: "all"},
+				&cli.StringSliceFlag{Name: "port", Usage: "stop mirroring a port or inclusive port range for the rest of the session (repeatable)"},
+				&cli.BoolFlag{Name: "save", Usage: "with --port, also exclude the ports from this destination's later sessions in the configuration file"},
+			},
 			Action: func(ctx context.Context, cmd *cli.Command) error {
+				ports := cmd.StringSlice("port")
+				if cmd.Bool("save") && len(ports) == 0 {
+					return fmt.Errorf("stop --save requires --port")
+				}
+				if len(ports) > 0 {
+					if cmd.Bool("all") {
+						return fmt.Errorf("stop accepts either --port or --all, not both")
+					}
+					if err := exactlyOneDestination(cmd); err != nil {
+						return err
+					}
+					if application == nil {
+						return notImplemented("stop")
+					}
+					result, err := application.Execute(ctx, kamuiapp.Request{
+						Operation: kamuiapp.Stop, Destination: cmd.Args().First(),
+						StopPorts: ports, SavePorts: cmd.Bool("save"),
+					})
+					if err != nil {
+						return err
+					}
+					return printStoppedPorts(streams.Out, cmd.Args().First(), ports, result)
+				}
 				if cmd.Bool("all") {
 					if cmd.NArg() != 0 {
 						return fmt.Errorf("stop accepts either SSH_DESTINATION or --all, not both")
@@ -397,6 +424,33 @@ func NewCommandWithApplication(application *kamuiapp.Application, streams Stream
 	}
 
 	return command
+}
+
+// printStoppedPorts says what `stop --port` changed and how to undo it.
+func printStoppedPorts(writer io.Writer, destination string, ports []string, result kamuiapp.Result) error {
+	noun := "port"
+	if len(ports) > 1 || strings.Contains(ports[0], "-") {
+		noun = "ports"
+	}
+	list := strings.Join(ports, ", ")
+	if result.Session.Destination.String() != "" {
+		if _, err := fmt.Fprintf(writer, "Stopped mirroring %s %s for %s.\n", noun, list, destination); err != nil {
+			return err
+		}
+		if result.SavedTo == "" {
+			pronoun := "it"
+			if noun == "ports" {
+				pronoun = "them"
+			}
+			_, err := fmt.Fprintf(writer, "Run `kamui %s` again to mirror %s.\n", shellWord(destination), pronoun)
+			return err
+		}
+	}
+	if result.SavedTo == "" {
+		return nil
+	}
+	_, err := fmt.Fprintf(writer, "Saved in %s: later sessions to %s skip %s %s.\n", result.SavedTo, destination, noun, list)
+	return err
 }
 
 func mirrorPortFlags() []cli.Flag {

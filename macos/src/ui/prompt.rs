@@ -1,4 +1,4 @@
-//! OpenSSH's questions, and the window's other messages.
+//! OpenSSH's questions, and the window's other messages and questions.
 //!
 //! A prompt always names the host it comes from, because a password dialog
 //! is a target for spoofing. Typed answers always use a secure field: prompt
@@ -9,7 +9,7 @@
 use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, TextInput};
 
-use super::model::{Model, PendingPrompt};
+use super::model::{Model, PendingPrompt, PortStop};
 use super::theme::{DESCRIPTION, Paint};
 use crate::core::prompt::PromptKind;
 
@@ -239,6 +239,10 @@ pub fn layer(p: Paint, m: &Model, inline: bool, layer: &mut Vec<El>) {
         .build(p.k, layer);
         return;
     }
+    if let Some(stop) = &m.port_stop {
+        port_stop_dialog(p, stop, layer);
+        return;
+    }
     if let Some(note) = m.notes.first() {
         Dialog::new("note", &note.title)
             .open(true)
@@ -273,4 +277,96 @@ pub fn layer(p: Paint, m: &Model, inline: bool, layer: &mut Vec<El>) {
             .on_close(Model::dismiss_note)
             .build(p.k, layer);
     }
+}
+
+/// Asks whether to stop mirroring ports for this session only or always,
+/// which saves them in kamui's configuration for that destination.
+fn port_stop_dialog(p: Paint, stop: &PortStop, layer: &mut Vec<El>) {
+    let destination = &stop.destination;
+    let (title, description, it) = match stop.ports.as_slice() {
+        [port] => (
+            format!("Stop mirroring localhost:{port}?"),
+            format!(
+                "The service keeps running on {destination}; only localhost:{port} on this Mac closes."
+            ),
+            "it",
+        ),
+        ports => {
+            const SHOWN: usize = 8;
+            let mut list = ports
+                .iter()
+                .take(SHOWN)
+                .map(u16::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            if ports.len() > SHOWN {
+                list.push_str(&format!(" and {} more", ports.len() - SHOWN));
+            }
+            (
+                format!("Stop mirroring {} ports?", ports.len()),
+                format!(
+                    "The services keep running on {destination}; only their ports on this Mac close: {list}."
+                ),
+                "them",
+            )
+        }
+    };
+    let detail = format!(
+        "This session stops {it} until the session ends or you connect to {destination} again.\nAlways also saves {it} in Kamui's configuration, so later sessions to {destination} skip {it} too."
+    );
+    let buttons = row()
+        .key("buttons")
+        .w_full()
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Neutral)
+                .on_press(Model::cancel_stop_ports)
+                .build(p.k)
+                .key("cancel"),
+        )
+        .child(
+            Button::new("This session")
+                .variant(ButtonVariant::Neutral)
+                .on_press(|m: &mut Model| m.stop_ports(false))
+                .build(p.k)
+                .key("session"),
+        )
+        .child(
+            Button::new("Always")
+                .variant(ButtonVariant::Contrast)
+                .on_press(|m: &mut Model| m.stop_ports(true))
+                .build(p.k)
+                .key("always"),
+        );
+    Dialog::new("port-stop", title)
+        .open(true)
+        .fit()
+        .width(460.0)
+        .child(
+            col()
+                .key("port-stop-body")
+                .w_full()
+                .px(16.0)
+                .pb(16.0)
+                .gap(14.0)
+                .child(
+                    text(description)
+                        .key("description")
+                        .font(p.k.ty.ui.lh(20.0))
+                        .color(p.muted())
+                        .wrap(),
+                )
+                .child(
+                    text(detail)
+                        .key("detail")
+                        .font(DESCRIPTION)
+                        .color(p.muted())
+                        .wrap(),
+                )
+                .child(buttons),
+        )
+        .on_close(Model::cancel_stop_ports)
+        .build(p.k, layer);
 }

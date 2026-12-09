@@ -133,6 +133,9 @@ starts.
 - `stop SSH_DESTINATION` stops one session, and `stop --all` stops all sessions.
   With no destination, `stop` lists known sessions and exits unsuccessfully
   because it did not stop one.
+- `stop --port PORT SSH_DESTINATION` stops mirroring one port of a running
+  session and leaves the session connected. See [stopping
+  ports](#stopping-ports).
 - `open SSH_DESTINATION [URL ...]` opens URLs in the matching dedicated profile.
 - `doctor SSH_DESTINATION` checks local requirements and connectivity.
 - `browsers` lists detected supported installations.
@@ -158,6 +161,36 @@ session with the dedicated browser enabled.
 Remote listener changes apply within about a second. Existing local or Kamui
 listeners keep their ports, and losing sessions retry every five seconds. Kamui supports TCP mirroring but not
 UDP.
+
+## Stopping ports
+
+`kamui stop --port PORT SSH_DESTINATION` closes the local listeners for a
+mirrored port. The remote service keeps running. Repeat `--port` for several
+ports; each value is one TCP port or an inclusive range, as for
+`--exclude-port`:
+
+```sh
+kamui stop --port 3000 reyna
+kamui stop --port 3000 --port 8000-8099 reyna
+kamui stop --port 5432 --save reyna
+```
+
+Kamui adds the ports to the session's current port policy, keeping every rule
+it already has. They stay stopped until the session stops or another `kamui
+SSH_DESTINATION`, `kamui mirror SSH_DESTINATION`, or SSH hook request for that
+destination replaces the policy; running `kamui SSH_DESTINATION` again mirrors
+them again.
+
+`--save` also adds the ports to `hosts.SSH_DESTINATION.ports.exclude` in the
+[configuration file](configuration.md#saved-port-exclusions), so later sessions
+to that destination skip them too. With `--save`, a destination with no
+running session still succeeds: Kamui saves the rule and stops nothing.
+Without it, stopping a port of a destination that has no session fails like
+`kamui stop SSH_DESTINATION`.
+
+Like `stop SSH_DESTINATION`, stopping ports never starts or replaces a
+controller. `--port` can't be combined with `--all`, and `--save` requires
+`--port`.
 
 ## Machine-readable status
 

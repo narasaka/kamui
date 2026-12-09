@@ -50,6 +50,11 @@ type Request struct {
 	JSON         bool
 	IncludePorts []string
 	ExcludePorts []string
+	// StopPorts makes a Stop request stop mirroring these ports, each one TCP
+	// port or a range, instead of stopping the session. SavePorts also adds
+	// them to the destination's ports.exclude configuration.
+	StopPorts []string
+	SavePorts bool
 	// NonInteractive forbids OpenSSH prompts so a caller without a terminal
 	// receives a prompt failure instead of a hidden prompt.
 	NonInteractive bool
@@ -68,6 +73,8 @@ type Result struct {
 	Output              string
 	Installations       []browser.Installation
 	ShowSecurityWarning bool
+	// SavedTo names the configuration file a request saved to.
+	SavedTo string
 }
 
 // Starter starts the absent controller at the operating-system process seam.
@@ -120,6 +127,9 @@ func (a *Application) Execute(ctx context.Context, request Request) (Result, err
 		if err != nil {
 			return Result{}, err
 		}
+	}
+	if request.Operation == Stop && len(request.StopPorts) > 0 {
+		return a.stopPorts(ctx, destination, request)
 	}
 	if request.Operation == PrintSSHConfig {
 		return Result{Output: fmt.Sprintf("# %%n preserves the original SSH alias supplied to OpenSSH.\nHost %s\n    PermitLocalCommand yes\n    LocalCommand kamui ssh-hook %%n\n", destination)}, nil
@@ -202,8 +212,7 @@ func (a *Application) Execute(ctx context.Context, request Request) (Result, err
 			return withoutController(destination, request)
 		}
 		if observes && identity != nil && !identitiesMatch(*identity, a.identity) {
-			return Result{}, errors.New("the running Kamui controller belongs to a different kamui build, " +
-				"such as one replaced by an upgrade; connect again to restart it, which ends its current sessions")
+			return Result{}, errDifferentBuild
 		}
 	}
 	if !observes {
@@ -224,6 +233,57 @@ func (a *Application) Execute(ctx context.Context, request Request) (Result, err
 		return Result{}, err
 	}
 	return a.completeResult(destination, request.Operation, result)
+}
+
+var errDifferentBuild = errors.New("the running Kamui controller belongs to a different kamui build, " +
+	"such as one replaced by an upgrade; connect again to restart it, which ends its current sessions")
+
+// stopPorts stops mirroring ports for the rest of a running session and, when
+// asked, saves them as exclusions for the destination's later sessions. Like
+// stopping a session, it never starts or replaces a controller. With
+// SavePorts, a destination without a running mirror still counts as done:
+// the saved rule applies when it next mirrors. Result.Session is empty then.
+func (a *Application) stopPorts(ctx context.Context, destination session.Destination, request Request) (Result, error) {
+	ranges, err := config.ParsePortRanges(request.StopPorts)
+	if err != nil {
+		return Result{}, fmt.Errorf("parse --port: %w", err)
+	}
+	var saved Result
+	if request.SavePorts {
+		if err := a.config.SaveExcludedPorts(destination, ranges); err != nil {
+			return Result{}, err
+		}
+		saved.SavedTo = a.config.Path
+	}
+	absent := func() (Result, error) {
+		if request.SavePorts {
+			return saved, nil
+		}
+		return Result{}, fmt.Errorf("no Kamui session for %s", destination)
+	}
+	identity, running := a.runningController(ctx)
+	if !running {
+		return absent()
+	}
+	if identity != nil && !identitiesMatch(*identity, a.identity) {
+		return Result{}, errDifferentBuild
+	}
+	result, err := a.client.Execute(ctx, session.Command{
+		Operation: session.StopPorts, Destination: destination, StopPorts: ranges,
+	})
+	if err != nil && controllerUnavailable(err) {
+		return absent()
+	}
+	notMirroring := err != nil && (err.Error() == fmt.Sprintf("no Kamui session for %s", destination) ||
+		err.Error() == fmt.Sprintf("%s does not mirror ports", destination))
+	if notMirroring && request.SavePorts {
+		return saved, nil
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	saved.Result = result
+	return saved, nil
 }
 
 // runningController reports whether any controller answers on the socket and,

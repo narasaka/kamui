@@ -118,3 +118,18 @@ Port 0, values above 65535, reversed ranges, and malformed values are rejected.
 Configuration changes apply the next time `kamui SSH_DESTINATION`, `kamui mirror
 SSH_DESTINATION`, or the SSH hook requests mirroring. Kamui updates an existing
 mirror without restarting its SSH transport.
+
+## Saved port exclusions
+
+`kamui stop --port PORT --save SSH_DESTINATION`, and **Always** in the menu bar
+app, add the port to `hosts.SSH_DESTINATION.ports.exclude`, creating the file
+or the host entry when needed. Kamui rewrites the file with two-space
+indentation and keeps every setting it holds. A symbolic link keeps pointing at
+its target, which is the file Kamui replaces, and the file keeps its
+permissions. A port that the configuration already excludes for that
+destination leaves the file unchanged.
+
+Kamui refuses to save, without writing, when that host's own `include` list
+covers the port, because inclusion wins at the same scope. Remove the port
+from that `include` list first. To mirror a saved port again, remove it from
+the host's `exclude` list and run `kamui SSH_DESTINATION`.

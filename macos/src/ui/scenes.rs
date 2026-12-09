@@ -52,6 +52,14 @@ impl Backend for Recorder {
     fn stop_all(&self, _id: u64) {
         self.record("stop-all".into());
     }
+    fn stop_ports(&self, destination: String, ports: Vec<u16>, save: bool, _id: u64) {
+        let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+        let scope = if save { "always" } else { "session" };
+        self.record(format!(
+            "stop-ports {destination} {} {scope}",
+            ports.join(",")
+        ));
+    }
     fn set_launch_at_login(&self, enabled: bool) -> Result<bool, String> {
         self.record(format!("login {enabled}"));
         Ok(enabled)
@@ -300,6 +308,19 @@ pub static SCENES: &[Scene] = &[
             "Confirm user presence for key ED25519-SK".into(),
         );
         m.page = Page::Session("pi".into());
+    }),
+    ("port-stop", |m| m.ask_stop_ports("reyna", vec![5173])),
+    ("ports-select", |m| {
+        m.start_selecting("reyna");
+        m.toggle_selected(3000);
+        m.toggle_selected(8080);
+    }),
+    ("port-stop-many", |m| {
+        let ports: Vec<u16> = (0..20).map(|i| 3000 + i * 7).collect();
+        m.sessions[0].mirror.mirrored_ports = ports.clone();
+        m.start_selecting("reyna");
+        m.toggle_all_selected(&ports);
+        m.ask_stop_selected("reyna");
     }),
     ("connect-page", |m| m.page = Page::Connect),
     ("connect-page-recents", |m| {

@@ -411,6 +411,55 @@ func TestManagerUpdatesPortPolicyOnExistingMirror(t *testing.T) {
 	}
 }
 
+func TestManagerStopsPortsOnRunningMirrorOnly(t *testing.T) {
+	t.Parallel()
+
+	port := availableDualStackPort(t)
+	launcher := &managerLauncher{}
+	manager := session.NewManagerWithOptions(session.ManagerOptions{
+		Transport:        ssh.Transport{Launcher: launcher, ReadinessTimeout: time.Second},
+		MirrorDiscoverer: staticDiscoverer{ports: []uint16{port}},
+		MirrorInterval:   time.Hour,
+	})
+	t.Cleanup(func() { _ = manager.Close() })
+	stop := func(name string) (session.Result, error) {
+		destination, _ := session.ParseDestination(name)
+		return manager.Execute(context.Background(), session.Command{
+			Operation: session.StopPorts, Destination: destination,
+			StopPorts: []mirror.PortRange{{Start: port, End: port}},
+		})
+	}
+	if _, err := stop("reyna"); fmt.Sprint(err) != "no Kamui session for reyna" {
+		t.Fatalf("stopping a port without a session: %v", err)
+	}
+	browserOnly, _ := session.ParseDestination("pi")
+	if _, err := manager.Execute(context.Background(), session.Command{
+		Operation: session.Ensure, Destination: browserOnly, SkipBrowser: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stop("pi"); fmt.Sprint(err) != "pi does not mirror ports" {
+		t.Fatalf("stopping a port without a mirror: %v", err)
+	}
+
+	destination, _ := session.ParseDestination("reyna")
+	if _, err := manager.Execute(context.Background(), session.Command{
+		Operation: session.Ensure, Destination: destination, SkipBrowser: true, EnableMirror: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := stop("reyna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Session.Mirror.MirroredPorts) != 0 || !slices.Equal(result.Session.Mirror.ExcludedPorts, []uint16{port}) {
+		t.Fatalf("mirror after stopping port %d = %#v", port, result.Session.Mirror)
+	}
+	if launcher.startCount() != 2 {
+		t.Fatalf("SSH starts = %d, want one per session", launcher.startCount())
+	}
+}
+
 type staticDiscoverer struct{ ports []uint16 }
 
 func (d staticDiscoverer) ListeningPorts(context.Context, string) ([]uint16, error) {
