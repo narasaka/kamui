@@ -470,6 +470,9 @@ type connectionPair struct {
 }
 
 func bindPort(ctx context.Context, port uint16, dial DialFunc, report func(error)) (*portForward, error) {
+	if address, err := wildcardOwner(port); err != nil {
+		return nil, fmt.Errorf("local port %d is occupied on %s: %w", port, address, err)
+	}
 	portText := fmt.Sprint(port)
 	ipv4, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", portText))
 	if err != nil {

@@ -129,6 +129,51 @@ func TestExistingMacListenerWinsAndConflictIsReported(t *testing.T) {
 	}
 }
 
+func TestExistingWildcardListenerWinsAndConflictIsReported(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name    string
+		network string
+		host    string
+	}{
+		{name: "IPv4", network: "tcp4", host: "0.0.0.0"},
+		{name: "IPv6 only", network: "tcp6", host: "::"},
+		{name: "dual stack", network: "tcp", host: ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			port := availableDualStackPort(t)
+			local, err := net.Listen(test.network, net.JoinHostPort(test.host, fmt.Sprint(port)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = local.Close() })
+			discoverer := &mutableDiscoverer{ports: []uint16{port}}
+			running, err := mirror.Start(context.Background(), "reyna", discoverer, unreachableDial, mirror.Options{ReconcileInterval: 10 * time.Millisecond})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = running.Close() })
+
+			status := waitForMirrorStatus(t, running, func(status mirror.Status) bool {
+				return len(status.ConflictedPorts) == 1
+			})
+			if status.ConflictedPorts[0].Port != port || len(status.MirroredPorts) != 0 {
+				t.Fatalf("status = %#v, want local conflict on %d", status, port)
+			}
+
+			if err := local.Close(); err != nil {
+				t.Fatal(err)
+			}
+			waitForMirrorStatus(t, running, func(status mirror.Status) bool {
+				return slices.Contains(status.MirroredPorts, port) && len(status.ConflictedPorts) == 0
+			})
+		})
+	}
+}
+
 func TestRemoteListenerDisappearsAndReleasesLocalPort(t *testing.T) {
 	t.Parallel()
 
@@ -332,14 +377,7 @@ func (d *mutableDiscoverer) set(ports ...uint16) {
 
 func availableDualStackPort(t *testing.T) uint16 {
 	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := uint16(listener.Addr().(*net.TCPAddr).Port)
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	port := mirror.FreePort(t)
 	probe, err := net.Listen("tcp6", net.JoinHostPort("::1", fmt.Sprint(port)))
 	if err != nil {
 		t.Skipf("IPv6 loopback is unavailable: %v", err)
