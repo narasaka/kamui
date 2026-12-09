@@ -446,6 +446,12 @@ func TestStopPortForTheSessionOrEverySession(t *testing.T) {
 	if got := mirrorStatus(); len(got.MirroredPorts) != 0 || !slices.Equal(got.ExcludedPorts, sorted(once, always)) {
 		t.Fatalf("mirror after stopping both ports = %#v", got)
 	}
+	if err := run("stop", "--port", fmt.Sprint(always), "--save", "reyna"); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("Stopped mirroring port %d for reyna.\n%s already makes later sessions to reyna skip port %d.\n", always, layout.Config, always); output.String() != want {
+		t.Fatalf("saving an excluded port again output = %q, want %q", output.String(), want)
+	}
 
 	// Mirroring again resolves the policy anew: the saved port stays
 	// stopped and the session-only one comes back.

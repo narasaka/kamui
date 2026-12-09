@@ -73,8 +73,10 @@ type Result struct {
 	Output              string
 	Installations       []browser.Installation
 	ShowSecurityWarning bool
-	// SavedTo names the configuration file a request saved to.
-	SavedTo string
+	// SavedTo names the configuration file a request saved to, and
+	// SaveChanged whether saving changed it.
+	SavedTo     string
+	SaveChanged bool
 }
 
 // Starter starts the absent controller at the operating-system process seam.
@@ -248,25 +250,28 @@ func (a *Application) stopPorts(ctx context.Context, destination session.Destina
 	if err != nil {
 		return Result{}, fmt.Errorf("parse --port: %w", err)
 	}
+	// A controller from another build fails the command before anything is
+	// saved, so a failure never hides a saved rule.
+	identity, running := a.runningController(ctx)
+	if running && identity != nil && !identitiesMatch(*identity, a.identity) {
+		return Result{}, errDifferentBuild
+	}
 	var saved Result
 	if request.SavePorts {
-		if err := a.config.SaveExcludedPorts(destination, ranges); err != nil {
+		changed, err := a.config.SaveExcludedPorts(destination, ranges)
+		if err != nil {
 			return Result{}, err
 		}
-		saved.SavedTo = a.config.Path
+		saved.SavedTo, saved.SaveChanged = a.config.Path, changed
 	}
 	absent := func() (Result, error) {
 		if request.SavePorts {
 			return saved, nil
 		}
-		return Result{}, fmt.Errorf("no Kamui session for %s", destination)
+		return Result{}, session.NoSessionError(destination)
 	}
-	identity, running := a.runningController(ctx)
 	if !running {
 		return absent()
-	}
-	if identity != nil && !identitiesMatch(*identity, a.identity) {
-		return Result{}, errDifferentBuild
 	}
 	result, err := a.client.Execute(ctx, session.Command{
 		Operation: session.StopPorts, Destination: destination, StopPorts: ranges,
@@ -274,8 +279,8 @@ func (a *Application) stopPorts(ctx context.Context, destination session.Destina
 	if err != nil && controllerUnavailable(err) {
 		return absent()
 	}
-	notMirroring := err != nil && (err.Error() == fmt.Sprintf("no Kamui session for %s", destination) ||
-		err.Error() == fmt.Sprintf("%s does not mirror ports", destination))
+	notMirroring := err != nil && (err.Error() == session.NoSessionError(destination).Error() ||
+		err.Error() == session.NotMirroringError(destination).Error())
 	if notMirroring && request.SavePorts {
 		return saved, nil
 	}

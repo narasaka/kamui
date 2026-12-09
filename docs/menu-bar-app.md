@@ -71,8 +71,8 @@ host from `~/.ssh/config` or the recent list, and **Settings** (⌘,) holds the 
 several ports, or **All**, to stop together. The services keep running on the
 host; only their ports on your Mac close. Kamui asks how long:
 
-- **This session** stops them until the session ends or you connect to that
-  host again;
+- **This session** stops them until the session ends or the host connects
+  again, from Kamui or with `ssh` through Kamui's [SSH hook](cli.md#supporting-commands);
 - **Always** also saves them in the host's `ports.exclude`
   [configuration](configuration.md#saved-port-exclusions), so later sessions
   skip them too.

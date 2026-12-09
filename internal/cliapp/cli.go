@@ -449,6 +449,10 @@ func printStoppedPorts(writer io.Writer, destination string, ports []string, res
 	if result.SavedTo == "" {
 		return nil
 	}
+	if !result.SaveChanged {
+		_, err := fmt.Fprintf(writer, "%s already makes later sessions to %s skip %s %s.\n", result.SavedTo, destination, noun, list)
+		return err
+	}
 	_, err := fmt.Fprintf(writer, "Saved in %s: later sessions to %s skip %s %s.\n", result.SavedTo, destination, noun, list)
 	return err
 }

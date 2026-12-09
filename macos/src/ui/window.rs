@@ -523,6 +523,11 @@ fn ports_section(p: Paint, m: &Model, session: &Session) -> El {
         actions.push(
             Checkbox::new(picked > 0 && picked == ports.len())
                 .indeterminate(picked > 0 && picked < ports.len())
+                .icon(if picked < ports.len() {
+                    p.k.glyph.dash
+                } else {
+                    p.k.glyph.check
+                })
                 .label("All")
                 .disabled(ports.is_empty())
                 .on_toggle(move |m: &mut Model| m.toggle_all_selected(&all))

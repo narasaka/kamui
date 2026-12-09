@@ -27,7 +27,9 @@ replaces a controller.
 configuration is no longer read-only: Kamui decodes it with the same strict
 rules it reads with, adds the exclusions, and replaces the file atomically,
 keeping its permissions and writing through a symbolic link to its target.
-It writes nothing when the destination already excludes the ports, and refuses
+Saves hold a lock file beside the configuration across the read and the
+replace, so concurrent saves keep each other's ports. It writes nothing when
+the destination already excludes the ports, and refuses
 when the host's own `include` list would keep one mirrored, since inclusion
 wins at the same scope. Formatting and key order change to Kamui's; settings
 don't.

@@ -555,6 +555,17 @@ func (m *Manager) status(destination Destination) (Result, error) {
 	return Result{Session: managed.snapshot()}, nil
 }
 
+// NoSessionError reports that destination has no session. Its text crosses
+// the controller socket, so callers compare messages, not values.
+func NoSessionError(destination Destination) error {
+	return fmt.Errorf("no Kamui session for %s", destination)
+}
+
+// NotMirroringError reports that destination's session mirrors no ports.
+func NotMirroringError(destination Destination) error {
+	return fmt.Errorf("%s does not mirror ports", destination)
+}
+
 // stopPorts excludes ranges from a running mirror on top of its current
 // policy. They stay excluded until the session stops or another mirror
 // command replaces the policy.
@@ -566,13 +577,13 @@ func (m *Manager) stopPorts(destination Destination, ranges []mirror.PortRange) 
 	managed := m.sessions[destination.Key()]
 	m.sessionsMu.RUnlock()
 	if managed == nil {
-		return Result{}, fmt.Errorf("no Kamui session for %s", destination)
+		return Result{}, NoSessionError(destination)
 	}
 	managed.mu.RLock()
 	runningMirror := managed.mirror
 	managed.mu.RUnlock()
 	if runningMirror == nil {
-		return Result{}, fmt.Errorf("%s does not mirror ports", destination)
+		return Result{}, NotMirroringError(destination)
 	}
 	if err := runningMirror.ExcludePorts(ranges); err != nil {
 		return Result{}, err

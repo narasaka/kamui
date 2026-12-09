@@ -312,7 +312,7 @@ fn port_stop_dialog(p: Paint, stop: &PortStop, layer: &mut Vec<El>) {
         }
     };
     let detail = format!(
-        "This session stops {it} until the session ends or you connect to {destination} again.\nAlways also saves {it} in Kamui's configuration, so later sessions to {destination} skip {it} too."
+        "This session stops {it} until the session ends or {destination} connects again, from Kamui or with ssh through Kamui's SSH hook.\nAlways also saves {it} in Kamui's configuration, so later sessions to {destination} skip {it} too."
     );
     let buttons = row()
         .key("buttons")

@@ -163,6 +163,10 @@ impl KamuiClient {
         save: bool,
     ) -> Result<(), KamuiError> {
         let destination = destination::validate(destination)?;
+        if ports.is_empty() {
+            // `kamui stop DEST` with no --port would stop the whole session.
+            return Ok(());
+        }
         let mut arguments = vec!["stop".to_owned()];
         for port in ports {
             arguments.push("--port".into());
@@ -490,6 +494,7 @@ pub(crate) mod tests {
         client.stop_ports("reyna", &[3000], false).unwrap();
         client.stop_ports("reyna", &[3000, 5173], true).unwrap();
         assert_eq!(client.stop_ports("gone", &[3000], false), Ok(()));
+        assert_eq!(client.stop_ports("reyna", &[], true), Ok(()));
         assert!(
             client
                 .stop_ports("-oProxyCommand=x", &[3000], false)

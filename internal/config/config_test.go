@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -270,8 +271,8 @@ func TestSaveExcludedPortsKeepsOtherSettings(t *testing.T) {
 	}
 	loader := config.Loader{Path: path}
 	reyna, _ := session.ParseDestination("reyna")
-	if err := loader.SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}, {Start: 8000, End: 8099}}); err != nil {
-		t.Fatal(err)
+	if changed, err := loader.SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}, {Start: 8000, End: 8099}}); err != nil || !changed {
+		t.Fatalf("SaveExcludedPorts = %v, %v; want a change", changed, err)
 	}
 	contents, err := os.ReadFile(path)
 	if err != nil {
@@ -321,8 +322,8 @@ func TestSaveExcludedPortsKeepsOtherSettings(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := loader.SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 5432, End: 5432}, {Start: 22, End: 22}}); err != nil {
-		t.Fatal(err)
+	if changed, err := loader.SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 5432, End: 5432}, {Start: 22, End: 22}}); err != nil || changed {
+		t.Fatalf("SaveExcludedPorts = %v, %v; want no change", changed, err)
 	}
 	if contents, _ := os.ReadFile(path); string(contents) != original {
 		t.Fatalf("already excluded ports rewrote the file:\n%s", contents)
@@ -335,7 +336,7 @@ func TestSaveExcludedPortsCreatesFileAndFollowsSymlink(t *testing.T) {
 	directory := t.TempDir()
 	reyna, _ := session.ParseDestination("reyna")
 	created := filepath.Join(directory, "kamui", "config.json")
-	if err := (config.Loader{Path: created}).SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}}); err != nil {
+	if _, err := (config.Loader{Path: created}).SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}}); err != nil {
 		t.Fatal(err)
 	}
 	contents, err := os.ReadFile(created)
@@ -357,7 +358,7 @@ func TestSaveExcludedPortsCreatesFileAndFollowsSymlink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := (config.Loader{Path: link}).SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}}); err != nil {
+	if _, err := (config.Loader{Path: link}).SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}}); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -365,6 +366,55 @@ func TestSaveExcludedPortsCreatesFileAndFollowsSymlink(t *testing.T) {
 	}
 	if contents, _ := os.ReadFile(target); !strings.Contains(string(contents), `"3000"`) {
 		t.Fatalf("link target = %s, want the saved port", contents)
+	}
+
+	// A link whose target doesn't exist yet keeps pointing at it.
+	dangling := filepath.Join(directory, "dangling.json")
+	missing := filepath.Join(directory, "dotfiles", "kamui.json")
+	if err := os.Symlink(missing, dangling); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (config.Loader{Path: dangling}).SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(dangling); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("dangling configuration link was replaced: %v, %v", info, err)
+	}
+	if contents, _ := os.ReadFile(missing); !strings.Contains(string(contents), `"3000"`) {
+		t.Fatalf("dangling link target = %s, want the saved port", contents)
+	}
+}
+
+func TestConcurrentSavesKeepEveryPort(t *testing.T) {
+	t.Parallel()
+
+	loader := config.Loader{Path: filepath.Join(t.TempDir(), "config.json")}
+	reyna, _ := session.ParseDestination("reyna")
+	var wg sync.WaitGroup
+	errs := make(chan error, 32)
+	for port := uint16(3000); port < 3032; port++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := loader.SaveExcludedPorts(reyna, []mirror.PortRange{{Start: port, End: port}})
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	effective, err := loader.Resolve(context.Background(), reyna, config.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for port := uint16(3000); port < 3032; port++ {
+		if !effective.PortPolicy.Excludes(port) {
+			t.Fatalf("port %d was lost from concurrent saves", port)
+		}
 	}
 }
 
@@ -377,7 +427,7 @@ func TestSaveExcludedPortsRefusesPortHostIncludeKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	reyna, _ := session.ParseDestination("reyna")
-	err := (config.Loader{Path: path}).SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}})
+	_, err := (config.Loader{Path: path}).SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}})
 	if err == nil || !strings.Contains(err.Error(), `hosts["reyna"].ports.include`) || !strings.Contains(err.Error(), "port 3000") {
 		t.Fatalf("error = %v, want the host include rule named", err)
 	}
@@ -388,7 +438,7 @@ func TestSaveExcludedPortsRefusesPortHostIncludeKeeps(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"unknown": true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := (config.Loader{Path: path}).SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}}); err == nil {
+	if _, err := (config.Loader{Path: path}).SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}}); err == nil {
 		t.Fatal("saving into an invalid configuration succeeded")
 	}
 }
