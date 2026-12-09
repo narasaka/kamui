@@ -1,6 +1,6 @@
 # ADR 0006: Reconcile real dual-stack loopback TCP listeners
 
-- Status: superseded in part by ADR 0008, ADR 0009, ADR 0011, and ADR 0019
+- Status: superseded in part by ADR 0008, ADR 0009, ADR 0011, and ADR 0020
 - Date: 2026-09-12
 
 ## Context

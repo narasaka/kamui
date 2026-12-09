@@ -8,10 +8,12 @@ import (
 
 // wildcardOwner reports which wildcard address, if any, another socket
 // already holds for port. macOS lets a loopback bind succeed beside a wildcard
-// listener and then routes loopback traffic to the newer socket, so binding
-// loopback there would silently take traffic from a local service. Each probe
-// binds without listening and closes at once, so it never accepts a
-// connection. Errors other than address-in-use are left to the loopback binds.
+// listener and then routes loopback traffic to the more specific loopback
+// socket, so binding loopback there would silently take traffic from a local
+// service. Each probe binds without listening and closes at once, so it never
+// accepts a connection. Errors other than address-in-use are left to the
+// loopback binds. The probe can't tell a listener from a bound-only socket, or
+// from another user's socket on the port, so those also read as owners.
 func wildcardOwner(port uint16) (string, error) {
 	if err := probeBind(syscall.AF_INET, &syscall.SockaddrInet4{Port: int(port)}); errors.Is(err, syscall.EADDRINUSE) {
 		return "0.0.0.0", err

@@ -37,7 +37,7 @@ When ports collide:
   reports a conflict in `kamui status` and retries every five seconds.
 - A program that starts on your laptop after Kamui claimed a port gets
   `address already in use` if it listens on loopback. On macOS, one that
-  listens on every address starts anyway, but its loopback traffic still
+  listens on every address can start anyway, but its loopback traffic still
   reaches the remote host.
 
 If discovery fails or goes quiet for ten seconds, Kamui keeps the current
