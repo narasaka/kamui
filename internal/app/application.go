@@ -284,6 +284,9 @@ func (a *Application) stopPorts(ctx context.Context, destination session.Destina
 	if notMirroring && request.SavePorts {
 		return saved, nil
 	}
+	if err != nil && saved.SaveChanged {
+		return Result{}, fmt.Errorf("saved in %s for later sessions, but stopping the ports now failed: %w", saved.SavedTo, err)
+	}
 	if err != nil {
 		return Result{}, err
 	}

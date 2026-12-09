@@ -335,7 +335,14 @@ func linkTarget(path string) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			target = filepath.Join(directory, target)
+			target = directory + string(filepath.Separator) + target
+		}
+		// Resolve the target's directory through its links before
+		// cleaning it, so "alias/.." leaves the directory alias names.
+		if i := strings.LastIndex(target, string(filepath.Separator)); i > 0 {
+			if directory, err := filepath.EvalSymlinks(target[:i]); err == nil {
+				target = filepath.Join(directory, target[i+1:])
+			}
 		}
 		path = target
 	}

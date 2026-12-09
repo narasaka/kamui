@@ -417,6 +417,28 @@ func TestSaveExcludedPortsCreatesFileAndFollowsSymlink(t *testing.T) {
 			t.Fatalf("save went through the link's spelled path: %v", err)
 		}
 	}
+
+	// A missing target whose own path climbs out of a linked directory
+	// lands where the kernel would create it.
+	climbing := filepath.Join(directory, "climb")
+	if err := os.MkdirAll(climbing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(climbing, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("alias/../saved.json", filepath.Join(climbing, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (config.Loader{Path: filepath.Join(climbing, "config.json")}).SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(filepath.Dir(real), "saved.json")); !strings.Contains(string(got), `"3000"`) {
+		t.Fatalf("alias/../saved.json = %s, want the saved port beside the alias's target", got)
+	}
+	if _, err := os.Stat(filepath.Join(climbing, "saved.json")); !os.IsNotExist(err) {
+		t.Fatalf("save cleaned alias/.. away: %v", err)
+	}
 }
 
 func TestConcurrentSavesKeepEveryPort(t *testing.T) {
