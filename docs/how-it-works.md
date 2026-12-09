@@ -31,11 +31,14 @@ mirrored before you finish signing in, so the provider's redirect to
 
 When ports collide:
 
-- A program already listening on your laptop keeps its port.
+- A program already listening on your laptop keeps its port, whether it
+  listens on loopback or on every address (`0.0.0.0` or `::`).
 - If two Kamui sessions see the same port, the first one keeps it. The other
   reports a conflict in `kamui status` and retries every five seconds.
 - A program that starts on your laptop after Kamui claimed a port gets
-  `address already in use`.
+  `address already in use` if it listens on loopback. On macOS, one that
+  listens on every address starts anyway, but its loopback traffic still
+  reaches the remote host.
 
 If discovery fails or goes quiet for ten seconds, Kamui keeps the current
 ports, shows the error in `kamui status`, and restarts discovery five seconds
