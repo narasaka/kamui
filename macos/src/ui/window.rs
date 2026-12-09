@@ -2,12 +2,12 @@
 //! panel that shows one session, the Connect page, or Settings.
 
 use rune::{Align, El, FileDialogOptions, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Switch, TextInput};
 
 use super::mark::vortex;
 use super::model::{Model, Page};
 use super::onboarding;
-use super::theme::{self, DESCRIPTION, PANE_TITLE, Paint, section, setting_row, tone_tag};
+use super::theme::{self, DESCRIPTION, PANE_TITLE, Paint, card, section, setting_row, tone_tag};
 use crate::core::{Session, SessionState};
 
 const SIDEBAR_W: f32 = 220.0;
@@ -475,6 +475,12 @@ pub fn code(p: Paint, key: &str, snippet: &str) -> El {
 }
 
 pub fn port_row(p: Paint, port: u16) -> El {
+    port_row_with(p, port, p.dot("live", p.success(), 6.0), Vec::new())
+}
+
+/// A mirrored port: what leads the row, its address, any `actions`, and
+/// Open.
+fn port_row_with(p: Paint, port: u16, lead: El, actions: Vec<El>) -> El {
     let label = format!("localhost:{port}");
     row()
         .key(format!("port-{port}"))
@@ -483,7 +489,7 @@ pub fn port_row(p: Paint, port: u16) -> El {
         .px(16.0)
         .gap(10.0)
         .center_y()
-        .child(p.dot("live", p.success(), 6.0))
+        .child(lead)
         .child(
             text(&label)
                 .key("address")
@@ -492,6 +498,7 @@ pub fn port_row(p: Paint, port: u16) -> El {
                 .grow(1.0)
                 .selectable(true),
         )
+        .children(actions)
         .child(
             Button::new("Open")
                 .variant(ButtonVariant::Neutral)
@@ -501,6 +508,136 @@ pub fn port_row(p: Paint, port: u16) -> El {
                 .build(p.k)
                 .key("open"),
         )
+}
+
+/// The session's mirrored ports. Each has Stop; Select picks several to
+/// stop together.
+fn ports_section(p: Paint, m: &Model, session: &Session) -> El {
+    let destination = session.destination.as_str();
+    let ports = m.listed_ports(session);
+    let selection = m.selecting(destination);
+    let mut actions = Vec::new();
+    if let Some(selection) = selection {
+        let picked = m.selected_ports(destination).len();
+        let all = ports.clone();
+        actions.push(
+            {
+                let checkbox = Checkbox::new(picked > 0 && picked == ports.len());
+                if picked > 0 && picked < ports.len() {
+                    checkbox.indeterminate(true).icon(p.k.glyph.dash)
+                } else {
+                    checkbox
+                }
+            }
+            .label("All")
+            .disabled(ports.is_empty())
+            .on_toggle(move |m: &mut Model| m.toggle_all_selected(&all))
+            .build(p.k)
+            .key("select-all"),
+        );
+        actions.push(
+            small("Cancel", ButtonVariant::Ghost)
+                .on_press(Model::end_selecting)
+                .build(p.k)
+                .key("end-selecting"),
+        );
+        let target = selection.destination.clone();
+        let label = match picked {
+            0 => "Stop".to_owned(),
+            1 => "Stop 1 port".to_owned(),
+            n => format!("Stop {n} ports"),
+        };
+        actions.push(
+            small(&label, ButtonVariant::Neutral)
+                .disabled(picked == 0)
+                .on_press(move |m: &mut Model| m.ask_stop_selected(&target))
+                .build(p.k)
+                .key("stop-selected"),
+        );
+    } else if ports.len() > 1 {
+        let target = destination.to_owned();
+        actions.push(
+            small("Select", ButtonVariant::Ghost)
+                .help("Pick several ports to stop mirroring together")
+                .on_press(move |m: &mut Model| m.start_selecting(&target))
+                .build(p.k)
+                .key("select"),
+        );
+    }
+
+    let rows: Vec<El> = if ports.is_empty() {
+        let line = if !session.mirror.enabled {
+            "Mirroring is off for this session."
+        } else if session.mirror.mirrored_ports.is_empty() {
+            "No mirrored ports yet. Start a service on the host and it appears here."
+        } else {
+            "Stopping…"
+        };
+        vec![
+            row()
+                .key("no-ports")
+                .w_full()
+                .h(48.0)
+                .px(16.0)
+                .center_y()
+                .child(text(line).key("text").font(p.k.ty.ui).color(p.muted())),
+        ]
+    } else {
+        ports
+            .iter()
+            .map(|&port| {
+                let address = format!("localhost:{port}");
+                let row = match selection {
+                    Some(selection) => port_row_with(
+                        p,
+                        port,
+                        Checkbox::new(selection.ports.contains(&port))
+                            .label(format!("Select {address}"))
+                            .hide_label()
+                            .on_toggle(move |m: &mut Model| m.toggle_selected(port))
+                            .build(p.k)
+                            .key("pick"),
+                        Vec::new(),
+                    ),
+                    None => {
+                        let target = destination.to_owned();
+                        port_row_with(
+                            p,
+                            port,
+                            p.dot("live", p.success(), 6.0),
+                            vec![
+                                small("Stop", ButtonVariant::Ghost)
+                                    .help(format!("Stop mirroring {address} on this Mac"))
+                                    .on_press(move |m: &mut Model| {
+                                        m.ask_stop_ports(&target, vec![port])
+                                    })
+                                    .build(p.k)
+                                    .key("stop-port"),
+                            ],
+                        )
+                    }
+                };
+                row.transition(theme::roll(6.0))
+            })
+            .collect()
+    };
+    col()
+        .key("ports")
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .key("ports-head")
+                .w_full()
+                .h(24.0)
+                .px(16.0)
+                .gap(8.0)
+                .center_y()
+                .child(p.section_label("Mirrored ports"))
+                .child(el().key("spacer").grow(1.0))
+                .children(actions),
+        )
+        .child(card(p, "card", rows))
 }
 
 fn state_tag(p: Paint, m: &Model, destination: &str, session: Option<&Session>) -> El {
@@ -585,29 +722,7 @@ fn session_page(p: Paint, m: &Model, destination: &str) -> (El, Vec<El>) {
         return (head, body);
     };
 
-    let ports = &session.mirror.mirrored_ports;
-    let port_rows: Vec<El> = if ports.is_empty() {
-        let line = if session.mirror.enabled {
-            "No mirrored ports yet. Start a service on the host and it appears here."
-        } else {
-            "Mirroring is off for this session."
-        };
-        vec![
-            row()
-                .key("no-ports")
-                .w_full()
-                .h(48.0)
-                .px(16.0)
-                .center_y()
-                .child(text(line).key("text").font(p.k.ty.ui).color(p.muted())),
-        ]
-    } else {
-        ports
-            .iter()
-            .map(|port| port_row(p, *port).transition(theme::roll(6.0)))
-            .collect()
-    };
-    body.push(section(p, "ports", "Mirrored ports", port_rows));
+    body.push(ports_section(p, m, session));
 
     if !session.mirror.conflicts.is_empty() {
         let rows = session

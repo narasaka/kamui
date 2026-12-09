@@ -632,3 +632,37 @@ func (w *streamingWatcher) setError(err error) {
 func (w *streamingWatcher) fail(err error) {
 	w.failures <- err
 }
+
+func TestExcludePortsKeepsTheCurrentPolicy(t *testing.T) {
+	t.Parallel()
+
+	alreadyExcluded := availableDualStackPort(t)
+	kept := availableDualStackPort(t)
+	stopped := availableDualStackPort(t)
+	watcher := newStreamingWatcher(alreadyExcluded, kept, stopped)
+	watcher.reportOnce = true
+	policy := mirror.NewPortPolicy([]mirror.PortRange{{Start: alreadyExcluded, End: alreadyExcluded}})
+	running, err := mirror.Start(context.Background(), "reyna", watcher, unreachableDial, mirror.Options{
+		ReconcileInterval: time.Hour,
+		DiscoveryTimeout:  time.Hour,
+		PortPolicy:        &policy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = running.Close() })
+
+	if err := running.ExcludePorts([]mirror.PortRange{{Start: stopped, End: stopped}}); err != nil {
+		t.Fatal(err)
+	}
+	status := running.Status()
+	wantExcluded := []uint16{alreadyExcluded, stopped}
+	slices.Sort(wantExcluded)
+	if !slices.Equal(status.MirroredPorts, []uint16{kept}) || !slices.Equal(status.ExcludedPorts, wantExcluded) {
+		t.Fatalf("status = %#v, want %d mirrored and %v excluded", status, kept, wantExcluded)
+	}
+	// The stopped port's local listeners are gone.
+	for _, listener := range claimDualStackPort(t, stopped) {
+		_ = listener.Close()
+	}
+}

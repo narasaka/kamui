@@ -179,6 +179,7 @@ func (c Client) execute(ctx context.Context, command session.Command, async bool
 	if command.PortPolicy != nil {
 		request.PortPolicy = &wirePortPolicy{ExcludedRanges: command.PortPolicy.ExcludedRanges()}
 	}
+	request.StopPorts = command.StopPorts
 	encoder := json.NewEncoder(connection)
 	if err := encoder.Encode(request); err != nil {
 		return session.Result{}, fmt.Errorf("send controller command: %w", err)
@@ -444,6 +445,7 @@ func (s *Server) handle(connection net.Conn) {
 		Unattended:        request.Unattended,
 		NoPrompts:         request.NoPrompts,
 		EnableMirror:      request.EnableMirror,
+		StopPorts:         request.StopPorts,
 		Diagnostics:       responses,
 	}
 	if request.PortPolicy != nil {
@@ -608,6 +610,7 @@ type wireRequest struct {
 	EnableMirror      bool               `json:"enableMirror,omitempty"`
 	Prompts           bool               `json:"prompts,omitempty"`
 	PortPolicy        *wirePortPolicy    `json:"portPolicy,omitempty"`
+	StopPorts         []mirror.PortRange `json:"stopPorts,omitempty"`
 	Probe             bool               `json:"probe,omitempty"`
 	Shutdown          bool               `json:"shutdown,omitempty"`
 	ExpectedProtocol  int                `json:"expectedProtocol,omitempty"`

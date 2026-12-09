@@ -23,6 +23,11 @@ func (p PortPolicy) ExcludedRanges() []PortRange {
 	return slices.Clone(p.excluded)
 }
 
+// Excluding returns a copy of the policy that also excludes ranges.
+func (p PortPolicy) Excluding(ranges []PortRange) PortPolicy {
+	return PortPolicy{excluded: append(slices.Clone(p.excluded), ranges...)}
+}
+
 // DefaultPortPolicy excludes the system port range.
 func DefaultPortPolicy() PortPolicy {
 	return NewPortPolicy([]PortRange{{Start: 1, End: 1023}})

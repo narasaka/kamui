@@ -571,11 +571,20 @@ func TestStatusAndStopReportControllerFromAnotherBuildWithoutReplacingIt(t *test
 	t.Cleanup(func() { _ = server.Close() })
 
 	application := app.New(layout, &failingStarter{t: t})
-	for _, request := range []app.Request{{Operation: app.Status}, {Operation: app.Stop, Destination: "reyna"}} {
+	for _, request := range []app.Request{
+		{Operation: app.Status},
+		{Operation: app.Stop, Destination: "reyna"},
+		{Operation: app.Stop, Destination: "reyna", StopPorts: []string{"3000"}},
+		{Operation: app.Stop, Destination: "reyna", StopPorts: []string{"3000"}, SavePorts: true},
+	} {
 		_, err = application.Execute(context.Background(), request)
 		if err == nil || !strings.Contains(err.Error(), "different kamui build") {
-			t.Fatalf("operation %d error = %v, want different-build report", request.Operation, err)
+			t.Fatalf("request %#v error = %v, want different-build report", request, err)
 		}
+	}
+	// Refusing to stop a port saves nothing either.
+	if _, err := os.Stat(layout.Config); !os.IsNotExist(err) {
+		t.Fatalf("configuration after refused stop --port --save: %v", err)
 	}
 	identity, err := (controller.Client{Layout: layout}).Identity(context.Background())
 	if err != nil || identity.Build != other.Build {

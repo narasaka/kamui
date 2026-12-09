@@ -31,6 +31,10 @@ pub trait Backend {
     /// attempt, so OpenSSH never tries an empty answer and asks again.
     fn stop_then_decline(&self, destination: String, responder: PromptResponder, id: u64);
     fn stop_all(&self, id: u64);
+    /// Stops mirroring `ports` for the rest of the session and, with `save`,
+    /// in the destination's later sessions too. `id` comes back with the
+    /// result in `Model::ports_stopped`.
+    fn stop_ports(&self, destination: String, ports: Vec<u16>, save: bool, id: u64);
     /// Registers or unregisters the login item and returns whether it is on.
     fn set_launch_at_login(&self, enabled: bool) -> Result<bool, String>;
     fn save_executable_override(&self, path: Option<String>);
@@ -147,6 +151,20 @@ pub struct SignIn {
     pub url: Url,
 }
 
+/// Mirrored ports of one session the user asked to stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortStop {
+    pub destination: String,
+    pub ports: Vec<u16>,
+}
+
+/// Ports picked on a session page to stop together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
+    pub destination: String,
+    pub ports: BTreeSet<u16>,
+}
+
 /// Everything one status refresh found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
@@ -211,6 +229,15 @@ pub struct Model {
     pub opening: Option<Opening>,
     /// Sign-in links waiting for a yes, in the order they arrived.
     pub sign_ins: Vec<SignIn>,
+    /// Ports waiting for the user to stop them for this session or always.
+    pub port_stop: Option<PortStop>,
+    /// The session page's picked ports while it is selecting.
+    pub selection: Option<Selection>,
+    /// Port stops sent to kamui, by id, until a refresh after them answers.
+    /// Their ports leave the page at once.
+    pub port_stops: BTreeMap<u64, PortStop>,
+    /// Port stops that have reported, waiting for that refresh.
+    pub stopped_ports: Vec<PortStop>,
     pub tour: Option<Tour>,
     pub updates: Updates,
     /// Seconds on the window's clock at the last frame.
@@ -248,6 +275,10 @@ impl Model {
             notes: Vec::new(),
             opening: None,
             sign_ins: Vec::new(),
+            port_stop: None,
+            selection: None,
+            port_stops: BTreeMap::new(),
+            stopped_ports: Vec::new(),
             tour: None,
             updates: Updates::default(),
             clock: 0.0,
@@ -360,6 +391,7 @@ impl Model {
         let answered = snapshot.sessions.is_some();
         if let Some(sessions) = snapshot.sessions {
             self.sessions = sessions;
+            self.stopped_ports.clear();
         }
         self.problem = snapshot.problem;
         self.executable = snapshot.executable;
@@ -585,6 +617,130 @@ impl Model {
         self.opening = None;
         let id = self.next_stop("");
         self.backend.stop_all(id);
+    }
+
+    // Stopping ports.
+
+    /// Asks whether to stop mirroring `ports` for this session or always.
+    pub fn ask_stop_ports(&mut self, destination: &str, ports: Vec<u16>) {
+        if !ports.is_empty() {
+            self.port_stop = Some(PortStop {
+                destination: destination.to_owned(),
+                ports,
+            });
+        }
+    }
+
+    pub fn cancel_stop_ports(&mut self) {
+        self.port_stop = None;
+    }
+
+    /// Stops the ports the dialog asks about: for the rest of the session,
+    /// or with `save` in the destination's later sessions too.
+    pub fn stop_ports(&mut self, save: bool) {
+        let Some(stop) = self.port_stop.take() else {
+            return;
+        };
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.destination == stop.destination)
+        {
+            self.selection = None;
+        }
+        self.stop_serial += 1;
+        let id = self.stop_serial;
+        self.backend
+            .stop_ports(stop.destination.clone(), stop.ports.clone(), save, id);
+        self.port_stops.insert(id, stop);
+    }
+
+    /// A port stop reported. Its ports stay off the page until the refresh
+    /// it asks for shows them stopped; a failure puts them back.
+    pub fn ports_stopped(&mut self, id: u64, result: Result<(), KamuiError>) {
+        let Some(stop) = self.port_stops.remove(&id) else {
+            return;
+        };
+        match result {
+            Ok(()) => self.stopped_ports.push(stop),
+            Err(error) => self.note(
+                &format!("Could not stop mirroring ports of {}", stop.destination),
+                &error.to_string(),
+            ),
+        }
+        self.backend.refresh();
+    }
+
+    /// The session's mirrored ports, without those being stopped.
+    pub fn listed_ports(&self, session: &Session) -> Vec<u16> {
+        let stopping = |port: &u16| {
+            self.port_stops
+                .values()
+                .chain(&self.stopped_ports)
+                .any(|s| s.destination == session.destination && s.ports.contains(port))
+        };
+        session
+            .mirror
+            .mirrored_ports
+            .iter()
+            .filter(|port| !stopping(port))
+            .copied()
+            .collect()
+    }
+
+    /// The selection on `destination`'s page, if it is selecting.
+    pub fn selecting(&self, destination: &str) -> Option<&Selection> {
+        self.selection
+            .as_ref()
+            .filter(|s| s.destination == destination)
+    }
+
+    pub fn start_selecting(&mut self, destination: &str) {
+        self.selection = Some(Selection {
+            destination: destination.to_owned(),
+            ports: BTreeSet::new(),
+        });
+    }
+
+    pub fn end_selecting(&mut self) {
+        self.selection = None;
+    }
+
+    pub fn toggle_selected(&mut self, port: u16) {
+        if let Some(selection) = &mut self.selection
+            && !selection.ports.remove(&port)
+        {
+            selection.ports.insert(port);
+        }
+    }
+
+    /// Picks every listed port, or none when all are picked.
+    pub fn toggle_all_selected(&mut self, ports: &[u16]) {
+        if let Some(selection) = &mut self.selection {
+            if ports.iter().all(|p| selection.ports.contains(p)) {
+                selection.ports.clear();
+            } else {
+                selection.ports.extend(ports);
+            }
+        }
+    }
+
+    /// The picked ports `destination`'s page still lists.
+    pub fn selected_ports(&self, destination: &str) -> Vec<u16> {
+        let (Some(selection), Some(session)) =
+            (self.selecting(destination), self.session(destination))
+        else {
+            return Vec::new();
+        };
+        self.listed_ports(session)
+            .into_iter()
+            .filter(|p| selection.ports.contains(p))
+            .collect()
+    }
+
+    pub fn ask_stop_selected(&mut self, destination: &str) {
+        let ports = self.selected_ports(destination);
+        self.ask_stop_ports(destination, ports);
     }
 
     // Prompts.

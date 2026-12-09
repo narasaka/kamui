@@ -12,6 +12,7 @@ pub enum KamuiError {
     MalformedStatus(String),
     UnsupportedStatusFormat(i64),
     PromptsUnsupported(String),
+    PortStopUnsupported(String),
     CommandFinished,
 }
 
@@ -34,6 +35,10 @@ impl fmt::Display for KamuiError {
             Self::PromptsUnsupported(path) => write!(
                 f,
                 "The kamui at {path} is older than this app and can't pass SSH prompts to it. Update it, or choose Use bundled kamui in Settings. Switching restarts Kamui's background controller and ends the sessions it is running, so updating the terminal's kamui is usually better."
+            ),
+            Self::PortStopUnsupported(path) => write!(
+                f,
+                "The kamui at {path} is older than this app and can't stop single ports. Update it, or choose Use bundled kamui in Settings."
             ),
             Self::CommandFinished => f.write_str("kamui finished before the answer could be sent."),
         }

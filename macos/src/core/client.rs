@@ -152,6 +152,40 @@ impl KamuiClient {
         }
     }
 
+    /// Stops mirroring `ports` for the rest of the session. With `save`,
+    /// kamui also adds them to the destination's `ports.exclude` in its
+    /// configuration, so its later sessions skip them too. A session that is
+    /// already gone has nothing left to stop.
+    pub fn stop_ports(
+        &self,
+        destination: &str,
+        ports: &[u16],
+        save: bool,
+    ) -> Result<(), KamuiError> {
+        let destination = destination::validate(destination)?;
+        if ports.is_empty() {
+            // `kamui stop DEST` with no --port would stop the whole session.
+            return Ok(());
+        }
+        let mut arguments = vec!["stop".to_owned()];
+        for port in ports {
+            arguments.push("--port".into());
+            arguments.push(port.to_string());
+        }
+        if save {
+            arguments.push("--save".into());
+        }
+        arguments.push(destination.clone());
+        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        match self.run(&arguments, Duration::from_secs(30), CommandIo::default()) {
+            Err(KamuiError::CommandFailed(message)) if rejects_flag(&message, "port") => Err(
+                KamuiError::PortStopUnsupported(self.executable.display().to_string()),
+            ),
+            Err(KamuiError::CommandFailed(message)) if is_absent(&message, &destination) => Ok(()),
+            other => other.map(drop),
+        }
+    }
+
     pub fn stop_all(&self) -> Result<(), KamuiError> {
         self.run(
             &["stop", "--all"],
@@ -185,7 +219,12 @@ fn is_absent(message: &str, destination: &str) -> bool {
 
 /// Reports whether an older kamui rejected `--json-prompts`.
 fn rejects_json_prompts(message: &str) -> bool {
-    message.contains("flag provided but not defined") && message.contains("json-prompts")
+    rejects_flag(message, "json-prompts")
+}
+
+/// Reports whether an older kamui rejected the flag `--name`.
+fn rejects_flag(message: &str, name: &str) -> bool {
+    message.contains(&format!("flag provided but not defined: -{name}"))
 }
 
 /// Finds the link in Tailscale SSH's check message, such as
@@ -440,6 +479,50 @@ pub(crate) mod tests {
                 .is_err()
         );
         assert!(runner.arguments().is_empty());
+    }
+
+    #[test]
+    fn stop_ports_passes_each_port_and_the_destination_last() {
+        let runner = FakeRunner::new(|arguments| {
+            if arguments.last().map(String::as_str) == Some("gone") {
+                CommandResult::new(1).stderr("✗ no Kamui session for gone\n")
+            } else {
+                CommandResult::new(0)
+            }
+        });
+        let client = client(runner.clone());
+        client.stop_ports("reyna", &[3000], false).unwrap();
+        client.stop_ports("reyna", &[3000, 5173], true).unwrap();
+        assert_eq!(client.stop_ports("gone", &[3000], false), Ok(()));
+        assert_eq!(client.stop_ports("reyna", &[], true), Ok(()));
+        assert!(
+            client
+                .stop_ports("-oProxyCommand=x", &[3000], false)
+                .is_err()
+        );
+        assert_eq!(
+            runner.arguments(),
+            vec![
+                vec!["stop", "--port", "3000", "reyna"],
+                vec![
+                    "stop", "--port", "3000", "--port", "5173", "--save", "reyna"
+                ],
+                vec!["stop", "--port", "3000", "gone"],
+            ]
+        );
+    }
+
+    #[test]
+    fn older_kamui_without_stop_port_is_reported() {
+        let runner = FakeRunner::new(|_| {
+            CommandResult::new(1).stderr("Incorrect Usage: flag provided but not defined: -port\n")
+        });
+        assert_eq!(
+            client(runner).stop_ports("reyna", &[3000], false),
+            Err(KamuiError::PortStopUnsupported(
+                "/opt/homebrew/bin/kamui".into()
+            ))
+        );
     }
 
     #[test]

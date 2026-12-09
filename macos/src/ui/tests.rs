@@ -1880,3 +1880,117 @@ fn settings_checks_now_and_turns_automatic_checks_off() {
     assert!(!rt.state.updates.automatic);
     assert_eq!(recorder.calls().last().unwrap(), "automatic-updates false");
 }
+
+// Stopping ports.
+
+#[test]
+fn stopping_a_port_asks_for_this_session_or_always() {
+    let (m, recorder) = fixture();
+    let mut rt = runtime(m);
+    press(&mut rt, "port-5173/stop-port");
+    assert_eq!(
+        rt.state.port_stop.as_ref().map(|s| s.ports.clone()),
+        Some(vec![5173])
+    );
+    press(&mut rt, "cancel");
+    assert!(rt.state.port_stop.is_none());
+    assert!(!recorder.calls().iter().any(|c| c.starts_with("stop-ports")));
+
+    press(&mut rt, "port-5173/stop-port");
+    press(&mut rt, "session");
+    assert!(
+        recorder
+            .calls()
+            .contains(&"stop-ports reyna 5173 session".to_owned())
+    );
+    // The port leaves the page at once and stays off it until a refresh
+    // shows it stopped.
+    assert!(rt.find("port-5173").is_none());
+    let id = *rt.state.port_stops.keys().next().unwrap();
+    rt.state.ports_stopped(id, Ok(()));
+    assert!(recorder.calls().ends_with(&["refresh".to_owned()]));
+    let session = rt.state.session("reyna").unwrap().clone();
+    assert_eq!(rt.state.listed_ports(&session), [3000, 8080]);
+    let mut refreshed = session.clone();
+    refreshed.mirror.mirrored_ports = vec![3000, 8080];
+    refreshed.mirror.excluded_ports = vec![22, 5173];
+    let mut sessions = rt.state.sessions.clone();
+    sessions[0] = refreshed.clone();
+    rt.state.apply(Snapshot {
+        sessions: Some(sessions),
+        ..Snapshot::default()
+    });
+    assert!(rt.state.stopped_ports.is_empty());
+    assert_eq!(rt.state.listed_ports(&refreshed), [3000, 8080]);
+
+    press(&mut rt, "port-3000/stop-port");
+    press(&mut rt, "always");
+    assert!(
+        recorder
+            .calls()
+            .contains(&"stop-ports reyna 3000 always".to_owned())
+    );
+}
+
+#[test]
+fn a_failed_port_stop_says_why_and_lists_the_port_again() {
+    let (mut m, _recorder) = fixture();
+    m.ask_stop_ports("reyna", vec![5173]);
+    m.stop_ports(false);
+    let session = m.session("reyna").unwrap().clone();
+    assert_eq!(m.listed_ports(&session), [3000, 8080]);
+    let id = *m.port_stops.keys().next().unwrap();
+    m.ports_stopped(
+        id,
+        Err(KamuiError::PortStopUnsupported(
+            "/usr/local/bin/kamui".into(),
+        )),
+    );
+    assert_eq!(m.listed_ports(&session), [3000, 5173, 8080]);
+    assert_eq!(m.notes.len(), 1);
+    assert!(m.notes[0].detail.contains("can't stop single ports"));
+}
+
+#[test]
+fn selected_ports_stop_together() {
+    let (m, recorder) = fixture();
+    let mut rt = runtime(m);
+    press(&mut rt, "select");
+    assert!(rt.find("stop-port").is_none());
+    press(&mut rt, "port-3000/pick");
+    press(&mut rt, "port-8080/pick");
+    assert_eq!(rt.state.selected_ports("reyna"), [3000, 8080]);
+    press(&mut rt, "port-8080/pick");
+    press(&mut rt, "select-all");
+    assert_eq!(rt.state.selected_ports("reyna"), [3000, 5173, 8080]);
+    press(&mut rt, "select-all");
+    assert!(rt.state.selected_ports("reyna").is_empty());
+    press(&mut rt, "port-3000/pick");
+    press(&mut rt, "port-8080/pick");
+    press(&mut rt, "stop-selected");
+    press(&mut rt, "always");
+    assert!(
+        recorder
+            .calls()
+            .contains(&"stop-ports reyna 3000,8080 always".to_owned())
+    );
+    // Stopping ends the selection.
+    assert!(rt.state.selection.is_none());
+    assert!(rt.find("port-5173/stop-port").is_some());
+    // One port left has nothing to select between.
+    assert!(rt.find("select").is_none());
+}
+
+#[test]
+fn selecting_on_one_page_leaves_the_others_alone() {
+    let (mut m, _recorder) = fixture();
+    m.start_selecting("reyna");
+    m.toggle_selected(3000);
+    assert!(m.selecting("lab").is_none());
+    assert!(m.selected_ports("lab").is_empty());
+    // A picked port that stops being mirrored is no longer picked.
+    m.sessions[0].mirror.mirrored_ports = vec![8080];
+    assert!(m.selected_ports("reyna").is_empty());
+    m.ask_stop_selected("reyna");
+    assert!(m.port_stop.is_none());
+}
