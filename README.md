@@ -117,6 +117,9 @@ caveats.
 - `kamui logs -f` streams OpenSSH's diagnostics.
 - A port that's already taken on your laptop stays with whoever has it.
   `kamui status` lists it as a conflict.
+- On macOS, AirPlay Receiver holds ports 5000 and 7000. To mirror a remote
+  service on either one, turn off AirPlay Receiver in System Settings >
+  General > AirDrop & Handoff.
 
 ## Documentation
 

@@ -377,14 +377,7 @@ func (d *mutableDiscoverer) set(ports ...uint16) {
 
 func availableDualStackPort(t *testing.T) uint16 {
 	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := uint16(listener.Addr().(*net.TCPAddr).Port)
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	port := mirror.FreePort(t)
 	probe, err := net.Listen("tcp6", net.JoinHostPort("::1", fmt.Sprint(port)))
 	if err != nil {
 		t.Skipf("IPv6 loopback is unavailable: %v", err)
