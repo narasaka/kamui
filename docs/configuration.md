@@ -127,9 +127,9 @@ or the host entry when needed. Kamui rewrites the file with two-space
 indentation and keeps every setting it holds. A symbolic link keeps pointing at
 its target, which is the file Kamui replaces, and the file keeps its
 permissions. A port that the configuration already excludes for that
-destination leaves the file unchanged. Saves take a lock on
-`config.json.lock` beside the file, so stopping several ports at once keeps
-each of them.
+destination leaves the file unchanged. Every save, even one
+that changes nothing, creates and locks `config.json.lock` beside the file, so
+stopping several ports at once keeps each of them.
 
 Kamui refuses to save, without writing, when that host's own `include` list
 covers the port, because inclusion wins at the same scope. Remove the port

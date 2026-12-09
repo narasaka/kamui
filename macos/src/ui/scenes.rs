@@ -315,6 +315,10 @@ pub static SCENES: &[Scene] = &[
         m.toggle_selected(3000);
         m.toggle_selected(8080);
     }),
+    ("ports-select-all", |m| {
+        m.start_selecting("reyna");
+        m.toggle_all_selected(&[3000, 5173, 8080]);
+    }),
     ("port-stop-many", |m| {
         let ports: Vec<u16> = (0..20).map(|i| 3000 + i * 7).collect();
         m.sessions[0].mirror.mirrored_ports = ports.clone();

@@ -307,25 +307,35 @@ func formatPortRange(portRange mirror.PortRange) string {
 }
 
 // linkTarget follows symbolic links from path to the file they name, which
-// need not exist yet.
+// need not exist yet. A link's relative target is taken from the link's real
+// directory, so ".." climbs out of that directory and not out of the
+// directory it was reached through.
 func linkTarget(path string) (string, error) {
 	for range 40 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			return resolved, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
 		info, err := os.Lstat(path)
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) || (err == nil && info.Mode()&os.ModeSymlink == 0) {
 			return path, nil
 		}
 		if err != nil {
 			return "", err
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			return path, nil
 		}
 		target, err := os.Readlink(path)
 		if err != nil {
 			return "", err
 		}
 		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(path), target)
+			directory, err := filepath.EvalSymlinks(filepath.Dir(path))
+			if err != nil {
+				return "", err
+			}
+			target = filepath.Join(directory, target)
 		}
 		path = target
 	}

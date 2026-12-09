@@ -383,6 +383,40 @@ func TestSaveExcludedPortsCreatesFileAndFollowsSymlink(t *testing.T) {
 	if contents, _ := os.ReadFile(missing); !strings.Contains(string(contents), `"3000"`) {
 		t.Fatalf("dangling link target = %s, want the saved port", contents)
 	}
+	// A relative link climbs out of its real directory, even when that
+	// directory is reached through another link.
+	real := filepath.Join(directory, "dotfiles", "deep", "kamui")
+	if err := os.MkdirAll(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkedDirectory := filepath.Join(directory, "home", "kamui")
+	if err := os.MkdirAll(filepath.Dir(linkedDirectory), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, linkedDirectory); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "shared.json"), filepath.Join(real, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(directory, "dotfiles", "deep", "shared.json")
+	for _, contents := range []string{"", "{}"} {
+		_ = os.Remove(shared)
+		if contents != "" {
+			if err := os.WriteFile(shared, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := (config.Loader{Path: filepath.Join(linkedDirectory, "config.json")}).SaveExcludedPorts(reyna, []mirror.PortRange{{Start: 3000, End: 3000}}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(shared); !strings.Contains(string(got), `"3000"`) {
+			t.Fatalf("with target %q present: shared.json = %s, want the saved port", contents, got)
+		}
+		if _, err := os.Stat(filepath.Join(directory, "home", "shared.json")); !os.IsNotExist(err) {
+			t.Fatalf("save went through the link's spelled path: %v", err)
+		}
+	}
 }
 
 func TestConcurrentSavesKeepEveryPort(t *testing.T) {

@@ -521,18 +521,19 @@ fn ports_section(p: Paint, m: &Model, session: &Session) -> El {
         let picked = m.selected_ports(destination).len();
         let all = ports.clone();
         actions.push(
-            Checkbox::new(picked > 0 && picked == ports.len())
-                .indeterminate(picked > 0 && picked < ports.len())
-                .icon(if picked < ports.len() {
-                    p.k.glyph.dash
+            {
+                let checkbox = Checkbox::new(picked > 0 && picked == ports.len());
+                if picked > 0 && picked < ports.len() {
+                    checkbox.indeterminate(true).icon(p.k.glyph.dash)
                 } else {
-                    p.k.glyph.check
-                })
-                .label("All")
-                .disabled(ports.is_empty())
-                .on_toggle(move |m: &mut Model| m.toggle_all_selected(&all))
-                .build(p.k)
-                .key("select-all"),
+                    checkbox
+                }
+            }
+            .label("All")
+            .disabled(ports.is_empty())
+            .on_toggle(move |m: &mut Model| m.toggle_all_selected(&all))
+            .build(p.k)
+            .key("select-all"),
         );
         actions.push(
             small("Cancel", ButtonVariant::Ghost)
