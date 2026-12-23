@@ -198,21 +198,31 @@ jobs:
           path: ${{ runner.temp }}/linux-app
 
       # Take only the two expected archives, and never unpack or run them here.
+      # They have their own checksum file: people download the CLI binaries alone
+      # and run `sha256sum -c checksums.txt`, which fails on any missing file.
       - name: Add Linux desktop app archives and checksums
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         shell: bash
         run: |
+          archives=()
           for arch in amd64 arm64; do
             archive="Kamui_${VERSION}_linux_${arch}.tar.gz"
             mv "$RUNNER_TEMP/linux-app/linux-app-${arch}/${archive}" "dist/${archive}"
-            (cd dist && openssl dgst -sha256 -r "$archive") >> dist/checksums.txt
+            archives+=("$archive")
           done
+          cd dist
+          openssl dgst -sha256 -r "${archives[@]}" > linux-app-checksums.txt
 
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          # gh puts these above the generated notes.
+          NOTES: >-
+            **Linux desktop app:** the `Kamui_*_linux_*.tar.gz` archives need glibc
+            2.39 or newer, as in Ubuntu 24.04. On an older distribution, build the
+            app from source. The `kamui` CLI binaries are unaffected.
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
@@ -220,6 +230,7 @@ jobs:
             gh release create "$TAG" dist/* \
               --verify-tag \
               --title "Kamui $TAG" \
+              --notes "$NOTES" \
               --generate-notes
           fi
 

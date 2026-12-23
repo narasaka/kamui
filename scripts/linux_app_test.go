@@ -180,6 +180,54 @@ func TestArchRecipeMatchesItsSourceInfo(t *testing.T) {
 	}
 }
 
+// makepkg keeps its source folder between builds, so a file that the app no
+// longer installs must not reach the next package from there.
+func TestArchRecipePackagesOnlyTheLatestBuild(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the Arch recipe runs only on Linux")
+	}
+	root := t.TempDir()
+	source, packaged := filepath.Join(root, "src"), filepath.Join(root, "pkg")
+	for _, directory := range []string{
+		filepath.Join(source, "files", "bin"),
+		filepath.Join(source, "kamui", "scripts"),
+		packaged,
+	} {
+		if err := os.MkdirAll(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(source, "files", "bin", "obsolete"), "older build")
+	writeExecutable(t, filepath.Join(source, "kamui", "scripts", "build-linux-app.sh"), `#!/bin/sh
+set -eu
+[ "$2" = --install ]
+mkdir -p "$3/bin" "$3/share/licenses/kamui"
+touch "$3/bin/kamui" "$3/share/licenses/kamui/LICENSE"
+`)
+
+	// makepkg runs each function from srcdir with these variables set.
+	recipe := filepath.Join(filepath.Dir(mustGetwd(t)), "packaging", "arch", "PKGBUILD")
+	command := exec.Command("bash", "-euc", `source "$1"; (cd "$srcdir" && build); (cd "$srcdir" && package)`, "bash", recipe)
+	command.Env = append(os.Environ(), "CARCH=x86_64", "srcdir="+source, "pkgdir="+packaged)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("build and package: %v: %s", err, output)
+	}
+	var files []string
+	if err := filepath.WalkDir(packaged, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			name, _ := filepath.Rel(packaged, path)
+			files = append(files, name)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"usr/bin/kamui", "usr/share/licenses/kamui-git/LICENSE"}
+	if !slices.Equal(files, want) {
+		t.Errorf("package holds %q, want %q", files, want)
+	}
+}
+
 // Runs the script with a stand-in for cargo: the real app takes minutes to
 // build, which CI's linux-app job does.
 func runBuildLinuxApp(t *testing.T, environment []string, arguments ...string) ([]byte, error) {
@@ -188,10 +236,11 @@ func runBuildLinuxApp(t *testing.T, environment []string, arguments ...string) (
 		t.Skip("the Linux app builds only on Linux")
 	}
 	// Copy the script's inputs, so the stand-in's output stays out of the
-	// repository's desktop/target.
+	// repository's desktop/target. packaging/arch is not one of them, and can
+	// hold gigabytes of makepkg output.
 	repositoryRoot := filepath.Dir(mustGetwd(t))
 	source := filepath.Join(t.TempDir(), "kamui")
-	for _, directory := range []string{"cmd", "internal", "packaging", filepath.Join("assets", "brand")} {
+	for _, directory := range []string{"cmd", "internal", filepath.Join("packaging", "linux"), filepath.Join("assets", "brand")} {
 		if err := os.CopyFS(filepath.Join(source, directory), os.DirFS(filepath.Join(repositoryRoot, directory))); err != nil {
 			t.Fatal(err)
 		}

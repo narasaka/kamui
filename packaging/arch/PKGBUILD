@@ -48,6 +48,9 @@ prepare() {
 }
 
 build() {
+  # makepkg keeps srcdir between builds, so files that an earlier build
+  # installed here would end up in this package.
+  rm -rf "${srcdir}/files"
   cd kamui
   # 0.0.0 marks a development build, which leaves updates to pacman.
   RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true GOFLAGS="-mod=readonly -modcacherw" \

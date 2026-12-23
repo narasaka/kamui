@@ -1,7 +1,10 @@
 package scripts_test
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -82,11 +85,110 @@ func TestReleaseWorkflowPublishesChecksummedLinuxAppArchives(t *testing.T) {
 		t.Error("release job does not wait for the Linux archives")
 	}
 	packaged := strings.Index(release, "run: make package")
-	added := strings.Index(release, `openssl dgst -sha256 -r "$archive") >> dist/checksums.txt`)
+	added := strings.Index(release, "name: Add Linux desktop app archives and checksums")
 	published := strings.Index(release, "gh release create")
 	if packaged < 0 || added < packaged || published < added {
-		t.Error("release job does not add the Linux archives' checksums between writing checksums.txt and publishing")
+		t.Error("release job does not add the Linux archives and their checksums between packaging the CLI and publishing")
 	}
+}
+
+// People download the CLI binaries alone and run `sha256sum -c checksums.txt`,
+// which fails when that file names an archive they do not have.
+func TestReleaseWorkflowKeepsLinuxAppChecksumsOutOfTheCLIChecksums(t *testing.T) {
+	workspace, runnerTemp := t.TempDir(), t.TempDir()
+	dist := filepath.Join(workspace, "dist")
+	if err := os.Mkdir(dist, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const cliChecksums = "0123 *kamui_1.2.3_linux_amd64\n"
+	writeFile(t, filepath.Join(dist, "checksums.txt"), cliChecksums)
+	writeFile(t, filepath.Join(dist, "linux-app-checksums.txt"), "4567 *Kamui_1.2.2_linux_amd64.tar.gz\n")
+	var want string
+	for _, arch := range []string{"amd64", "arm64"} {
+		archive := "Kamui_1.2.3_linux_" + arch + ".tar.gz"
+		directory := filepath.Join(runnerTemp, "linux-app", "linux-app-"+arch)
+		if err := os.MkdirAll(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(directory, archive), arch)
+		want += fmt.Sprintf("%x *%s\n", sha256.Sum256([]byte(arch)), archive)
+	}
+
+	runReleaseStep(t, "Add Linux desktop app archives and checksums", workspace, "VERSION=1.2.3", "RUNNER_TEMP="+runnerTemp)
+	if got := readFile(t, filepath.Join(dist, "checksums.txt")); got != cliChecksums {
+		t.Errorf("checksums.txt changed to %q, want only the CLI binaries: %q", got, cliChecksums)
+	}
+	if got := readFile(t, filepath.Join(dist, "linux-app-checksums.txt")); got != want {
+		t.Errorf("linux-app-checksums.txt holds %q, want %q", got, want)
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		if got := readFile(t, filepath.Join(dist, "Kamui_1.2.3_linux_"+arch+".tar.gz")); got != arch {
+			t.Errorf("the %s archive holds %q after the step", arch, got)
+		}
+	}
+}
+
+func TestReleaseNotesStateLinuxAppRequirements(t *testing.T) {
+	workspace, tools := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(workspace, "dist"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(workspace, "dist", "checksums.txt"), "")
+	log := filepath.Join(workspace, "log")
+	writeExecutable(t, filepath.Join(tools, "gh"), `#!/bin/sh
+[ "$2" = view ] && exit 1
+printf '%s\n' "$@" > "$GH_LOG"
+`)
+	step := releaseStep(t, "Publish GitHub release")
+	_, notes, found := strings.Cut(step, "          NOTES: >-\n")
+	notes, _, _ = strings.Cut(notes, "\n        run: |")
+	if !found {
+		t.Fatal("publish step has no NOTES")
+	}
+	notes = strings.Join(strings.Fields(notes), " ")
+	for _, want := range []string{"glibc 2.39", "Ubuntu 24.04", "from source", "CLI binaries are unaffected"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("release notes %q lack %q", notes, want)
+		}
+	}
+
+	runReleaseStep(t, "Publish GitHub release", workspace,
+		"TAG=v1.2.3", "NOTES="+notes, "GH_LOG="+log, "PATH="+tools+":"+os.Getenv("PATH"))
+	want := strings.Join([]string{
+		"release", "create", "v1.2.3", "dist/checksums.txt", "--verify-tag",
+		"--title", "Kamui v1.2.3", "--notes", notes, "--generate-notes",
+	}, "\n") + "\n"
+	if got := readFile(t, log); got != want {
+		t.Errorf("gh was called with:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// Runs a step's script as GitHub runs `shell: bash`.
+func runReleaseStep(t *testing.T, name, directory string, environment ...string) {
+	t.Helper()
+	_, script, found := strings.Cut(releaseStep(t, name), "\n        run: |\n")
+	if !found {
+		t.Fatalf("release step %q has no script", name)
+	}
+	command := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
+	command.Dir = directory
+	command.Env = append(os.Environ(), environment...)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("release step %q: %v: %s", name, err, output)
+	}
+}
+
+func releaseStep(t *testing.T, name string) string {
+	t.Helper()
+	for _, step := range strings.Split(releaseJob(t, "release"), "\n      - ")[1:] {
+		if strings.HasPrefix(step, "name: "+name+"\n") {
+			// A comment above the next step is not part of this one.
+			step, _, _ = strings.Cut(step, "\n\n      #")
+			return step
+		}
+	}
+	t.Fatalf("release job has no step %q", name)
+	return ""
 }
 
 func releaseJob(t *testing.T, name string) string {
