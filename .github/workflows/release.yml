@@ -220,13 +220,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          # gh puts these above the generated notes.
+          # gh puts these above the generated notes. A release that already exists
+          # gets them above its own notes, unless it has them.
           NOTES: >-
             **Linux desktop app:** the `Kamui_*_linux_*.tar.gz` archives need glibc
             2.39 or newer, as in Ubuntu 24.04. On an older distribution, build the
             app from source. The `kamui` CLI binaries are unaffected.
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
+            # The final dot keeps trailing newlines, which $(...) would remove.
+            body="$(gh release view "$TAG" --json body --jq '.body + "."')"
+            body="${body%.}"
+            if [[ "$body" != *"$NOTES"* ]]; then
+              printf '%s\n\n%s' "$NOTES" "$body" | gh release edit "$TAG" --notes-file -
+            fi
             gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" dist/* \

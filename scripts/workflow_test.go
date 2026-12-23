@@ -143,13 +143,7 @@ func TestReleaseNotesStateLinuxAppRequirements(t *testing.T) {
 [ "$2" = view ] && exit 1
 printf '%s\n' "$@" > "$GH_LOG"
 `)
-	step := releaseStep(t, "Publish GitHub release")
-	_, notes, found := strings.Cut(step, "          NOTES: >-\n")
-	notes, _, _ = strings.Cut(notes, "\n        run: |")
-	if !found {
-		t.Fatal("publish step has no NOTES")
-	}
-	notes = strings.Join(strings.Fields(notes), " ")
+	notes := linuxAppNotes(t)
 	for _, want := range []string{"glibc 2.39", "Ubuntu 24.04", "from source", "CLI binaries are unaffected"} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("release notes %q lack %q", notes, want)
@@ -167,8 +161,101 @@ printf '%s\n' "$@" > "$GH_LOG"
 	}
 }
 
-// Runs a step's script as GitHub runs `shell: bash`.
+// A maintainer can write the release before the workflow runs, and a failed
+// workflow can run again.
+func TestReleaseWorkflowAddsLinuxAppRequirementsToAnExistingRelease(t *testing.T) {
+	notes := linuxAppNotes(t)
+	const (
+		written = "\n## \"Fixes\" & 'more'\r\n\n* `kamui` $(touch evaluated) `touch evaluated` $HOME ${TAG}\\n %s 100% .\n    code  \n\n.\n\n"
+		view    = "release view v1.2.3\n"
+		read    = "release view v1.2.3 --json body --jq .body + \".\"\n"
+		edit    = "release edit v1.2.3 --notes-file -\n"
+		upload  = "release upload v1.2.3 dist/checksums.txt --clobber\n"
+	)
+	for _, test := range []struct {
+		name, body, fail, wantBody, wantCalls string
+	}{
+		{name: "without the notice", body: written, wantBody: notes + "\n\n" + written, wantCalls: view + read + edit + upload},
+		{name: "without notes", wantBody: notes + "\n\n", wantCalls: view + read + edit + upload},
+		{name: "with the notice", body: written + notes + written, wantBody: written + notes + written, wantCalls: view + read + upload},
+		{name: "unreadable notes", body: written, fail: "read", wantBody: written, wantCalls: view + read},
+		{name: "failed edit", body: written, fail: "edit", wantBody: written, wantCalls: view + read + edit},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			workspace, tools, state := t.TempDir(), t.TempDir(), t.TempDir()
+			if err := os.Mkdir(filepath.Join(workspace, "dist"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(workspace, "dist", "checksums.txt"), "")
+			log, body := filepath.Join(state, "log"), filepath.Join(state, "body")
+			writeFile(t, body, test.body)
+			writeExecutable(t, filepath.Join(tools, "gh"), `#!/bin/sh
+printf '%s\n' "$*" >> "$GH_LOG"
+case "$*" in
+  *--json*) [ "$GH_FAIL" != read ] || exit 1; cat "$GH_BODY"; echo . ;;
+  *--notes-file*) cat > "$GH_BODY.new"; [ "$GH_FAIL" != edit ] || exit 1; mv "$GH_BODY.new" "$GH_BODY" ;;
+esac
+`)
+			publish := func(fail string) error {
+				writeFile(t, log, "")
+				command := releaseStepCommand(t, "Publish GitHub release", workspace,
+					"TAG=v1.2.3", "NOTES="+notes, "GH_LOG="+log, "GH_BODY="+body, "GH_FAIL="+fail,
+					"PATH="+tools+":"+os.Getenv("PATH"))
+				output, err := command.CombinedOutput()
+				t.Logf("publish: %v: %s", err, output)
+				return err
+			}
+			check := func(wantBody, wantCalls string) {
+				t.Helper()
+				if got := readFile(t, body); got != wantBody {
+					t.Errorf("release notes are %q, want %q", got, wantBody)
+				}
+				if got := readFile(t, log); got != wantCalls {
+					t.Errorf("gh was called with:\n%s\nwant:\n%s", got, wantCalls)
+				}
+			}
+
+			if err := publish(test.fail); (err != nil) != (test.fail != "") {
+				t.Errorf("publish returned %v", err)
+			}
+			check(test.wantBody, test.wantCalls)
+			if _, err := os.Stat(filepath.Join(workspace, "evaluated")); err == nil {
+				t.Error("the shell ran a command from the release notes")
+			}
+
+			// A retry adds the notice only when the first run did not.
+			retryBody, retryCalls := test.wantBody, view+read+upload
+			if test.fail != "" {
+				retryBody, retryCalls = notes+"\n\n"+test.body, view+read+edit+upload
+			}
+			if err := publish(""); err != nil {
+				t.Errorf("retry returned %v", err)
+			}
+			check(retryBody, retryCalls)
+		})
+	}
+}
+
+// The publish step's NOTES, folded as YAML folds them.
+func linuxAppNotes(t *testing.T) string {
+	t.Helper()
+	_, notes, found := strings.Cut(releaseStep(t, "Publish GitHub release"), "          NOTES: >-\n")
+	if !found {
+		t.Fatal("publish step has no NOTES")
+	}
+	notes, _, _ = strings.Cut(notes, "\n        run: |")
+	return strings.Join(strings.Fields(notes), " ")
+}
+
 func runReleaseStep(t *testing.T, name, directory string, environment ...string) {
+	t.Helper()
+	if output, err := releaseStepCommand(t, name, directory, environment...).CombinedOutput(); err != nil {
+		t.Fatalf("release step %q: %v: %s", name, err, output)
+	}
+}
+
+// A step's script, run as GitHub runs `shell: bash`.
+func releaseStepCommand(t *testing.T, name, directory string, environment ...string) *exec.Cmd {
 	t.Helper()
 	_, script, found := strings.Cut(releaseStep(t, name), "\n        run: |\n")
 	if !found {
@@ -177,9 +264,7 @@ func runReleaseStep(t *testing.T, name, directory string, environment ...string)
 	command := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
 	command.Dir = directory
 	command.Env = append(os.Environ(), environment...)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("release step %q: %v: %s", name, err, output)
-	}
+	return command
 }
 
 func releaseStep(t *testing.T, name string) string {
