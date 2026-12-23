@@ -74,8 +74,15 @@ fn controls(p: Paint, m: &Model, prompt: &PendingPrompt) -> El {
         );
     let mut body = col().key(format!("controls-{serial}")).w_full().gap(12.0);
     if prompt.prompt.kind != PromptKind::Confirm {
+        // Every prompt starts with a new answer, which the field marks
+        // secure as it first shows. Asking for focus only until then lets
+        // the user type at once and still move focus afterwards.
+        let mut answer = m.answer.clone();
+        if !answer.is_secure() {
+            answer.focused = true;
+        }
         body = body.child(
-            TextInput::new(&m.answer)
+            TextInput::new(&answer)
                 .secure()
                 .label(format!("Answer for {}", prompt.destination))
                 .width(None)
@@ -369,4 +376,205 @@ fn port_stop_dialog(p: Paint, stop: &PortStop, computer: &str, layer: &mut Vec<E
         )
         .on_close(Model::cancel_stop_ports)
         .build(p.k, layer);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    use super::super::onboarding::{Step, Tour};
+    use super::super::{SIZE, prompt_is_inline, scenes, view};
+    use super::*;
+    use crate::core::prompt::{PromptResponder, SshPrompt};
+    use crate::core::runner::CommandInput;
+
+    type Written = Arc<Mutex<String>>;
+
+    /// Sends prompt `id`, whose reply lands in the returned string.
+    fn ask(m: &mut Model, destination: &str, id: i64, kind: PromptKind) -> Written {
+        let input = CommandInput::new();
+        let written = Written::default();
+        let sink = written.clone();
+        input.attach(Box::new(move |data: &[u8]| {
+            sink.lock()
+                .unwrap()
+                .push_str(&String::from_utf8_lossy(data));
+            Ok(())
+        }));
+        m.prompt_arrived(
+            destination,
+            SshPrompt {
+                id,
+                kind,
+                text: "Password: ".into(),
+            },
+            PromptResponder::new(id, input),
+        );
+        written
+    }
+
+    fn answered(id: i64, answer: &str) -> String {
+        format!("{{\"answer\":\"{answer}\",\"id\":{id}}}\n")
+    }
+
+    /// A window that was already open, with nothing asked yet.
+    fn window(m: Model) -> Runtime<Model> {
+        let mut rt = Runtime::new(
+            m,
+            view,
+            SIZE,
+            Env {
+                system_dark: false,
+                scale: 2.0,
+            },
+        );
+        // As on Linux, where Tab visits buttons too.
+        rt.set_tab_visits_controls(true);
+        settle(&mut rt);
+        rt
+    }
+
+    fn settle(rt: &mut Runtime<Model>) {
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn arrive(rt: &mut Runtime<Model>, host: &str, id: i64, kind: PromptKind) -> Written {
+        let mut written = None;
+        rt.update(|m, _| written = Some(ask(m, host, id, kind)));
+        rt.frame(1.0 / 60.0);
+        written.unwrap()
+    }
+
+    fn event(key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            mods: Mods::default(),
+        }
+    }
+
+    fn key(rt: &mut Runtime<Model>, key: Key) {
+        rt.key(event(key));
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn type_text(rt: &mut Runtime<Model>, text: &str) {
+        for c in text.chars() {
+            key(rt, Key::Text(c.to_string()));
+        }
+    }
+
+    fn tour() -> Model {
+        let (mut m, _) = scenes::recorded();
+        m.loaded = true;
+        m.hosts = vec!["pi".into(), "lab".into()];
+        m.pending.insert("pi".into());
+        let mut tour = Tour::at(Step::Connect);
+        tour.host = Some("pi".into());
+        m.tour = Some(tour);
+        m
+    }
+
+    #[test]
+    fn a_question_takes_typing_and_return_as_soon_as_it_opens() {
+        let mut rt = window(scenes::fixture());
+        let written = arrive(&mut rt, "pi", 1, PromptKind::Secret);
+        assert!(rt.has_secure_focus(), "the answer field has focus");
+        type_text(&mut rt, "hunter2");
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|t| t.contains("hunter2"))),
+            "the answer stays masked"
+        );
+        key(&mut rt, Key::Enter);
+        assert_eq!(*written.lock().unwrap(), answered(1, "hunter2"));
+        assert_eq!(rt.state.answer.text, "");
+    }
+
+    #[test]
+    fn the_tours_question_takes_typing_and_return_as_soon_as_it_opens() {
+        let mut rt = window(tour());
+        let written = arrive(&mut rt, "pi", 1, PromptKind::Secret);
+        assert!(prompt_is_inline(&rt.state));
+        type_text(&mut rt, "hunter2");
+        key(&mut rt, Key::Enter);
+        assert_eq!(*written.lock().unwrap(), answered(1, "hunter2"));
+    }
+
+    #[test]
+    fn a_window_that_opens_on_a_question_focuses_its_answer() {
+        let mut m = scenes::fixture();
+        let written = ask(&mut m, "pi", 1, PromptKind::Secret);
+        let mut rt = window(m);
+        type_text(&mut rt, "hunter2");
+        key(&mut rt, Key::Enter);
+        assert_eq!(*written.lock().unwrap(), answered(1, "hunter2"));
+    }
+
+    #[test]
+    fn each_queued_question_focuses_its_own_empty_answer() {
+        let mut rt = window(scenes::fixture());
+        let first = arrive(&mut rt, "pi", 1, PromptKind::Secret);
+        let confirm = arrive(&mut rt, "lab", 2, PromptKind::Confirm);
+        let last = arrive(&mut rt, "reyna", 3, PromptKind::Secret);
+        type_text(&mut rt, "one");
+        key(&mut rt, Key::Enter);
+        // Return still held from the first answer answers nothing else.
+        rt.repeat_key(event(Key::Enter));
+        settle(&mut rt);
+        assert_eq!(*first.lock().unwrap(), answered(1, "one"));
+        assert_eq!(*confirm.lock().unwrap(), "");
+        assert!(!rt.has_secure_focus(), "a confirmation has no field");
+        key(&mut rt, Key::Enter);
+        assert_eq!(*confirm.lock().unwrap(), answered(2, "yes"));
+        rt.repeat_key(event(Key::Enter));
+        settle(&mut rt);
+        assert_eq!(*last.lock().unwrap(), "");
+        type_text(&mut rt, "three");
+        key(&mut rt, Key::Enter);
+        assert_eq!(*last.lock().unwrap(), answered(3, "three"));
+    }
+
+    #[test]
+    fn a_question_leaves_focus_where_the_user_moves_it() {
+        for m in [scenes::fixture(), tour()] {
+            let mut rt = window(m);
+            let written = arrive(&mut rt, "pi", 1, PromptKind::Secret);
+            type_text(&mut rt, "half");
+            key(&mut rt, Key::Tab);
+            assert!(!rt.has_secure_focus());
+            // The window redraws, and another question joins the queue.
+            arrive(&mut rt, "lab", 2, PromptKind::Secret);
+            settle(&mut rt);
+            type_text(&mut rt, "x");
+            assert!(!rt.has_secure_focus());
+            assert_eq!(rt.state.answer.text, "half");
+            rt.key(KeyEvent {
+                key: Key::Tab,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            });
+            settle(&mut rt);
+            type_text(&mut rt, "way");
+            key(&mut rt, Key::Enter);
+            assert_eq!(*written.lock().unwrap(), answered(1, "halfway"));
+        }
+    }
+
+    #[test]
+    fn escape_cancels_a_question_being_answered() {
+        let mut rt = window(scenes::fixture());
+        let written = arrive(&mut rt, "pi", 1, PromptKind::Secret);
+        type_text(&mut rt, "half");
+        key(&mut rt, Key::Escape);
+        assert!(rt.state.prompts.is_empty());
+        assert_eq!(rt.state.answer.text, "");
+        assert!(!written.lock().unwrap().contains("half"));
+    }
 }
