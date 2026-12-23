@@ -6,7 +6,14 @@ PLAN.md
 /kamui
 *.test
 *.prof
+/desktop/target/
+# Left over in checkouts from when the app lived in macos/.
 /macos/target/
+# makepkg output
+/packaging/arch/kamui/
+/packaging/arch/pkg/
+/packaging/arch/src/
+/packaging/arch/*.pkg.tar.*
 
 # Local development state
 .DS_Store

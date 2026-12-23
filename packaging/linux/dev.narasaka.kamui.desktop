@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Kamui
+GenericName=SSH Port Mirroring
+Comment=Open a remote SSH host's local services on this computer
+# Runs the kamui-app of the prefix that holds this file (%k), because a desktop's
+# PATH can lack that prefix or find another kamui-app first. Launchers that don't
+# support %k get the one on PATH.
+Exec=sh -c "app=; case \\$1 in /*) app=\\${1%%/share/applications/*}/bin/kamui-app;; esac; [ -x \\"\\$app\\" ] || app=kamui-app; exec \\"\\$app\\"" sh %k
+Icon=dev.narasaka.kamui
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=ssh;port;tunnel;localhost;remote;
+StartupWMClass=dev.narasaka.kamui

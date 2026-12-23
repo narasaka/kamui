@@ -115,18 +115,57 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      # rustup installs the toolchain and targets in macos/rust-toolchain.toml
+      # rustup installs the toolchain and targets in desktop/rust-toolchain.toml
       # before the cache keys on it.
       - name: Install Rust toolchain
-        working-directory: macos
+        working-directory: desktop
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: macos
+          workspaces: desktop
       - name: Test menu bar app
         run: make check-macos-app
       - name: Build universal menu bar app
         run: KAMUI_OUTPUT_ROOT="$RUNNER_TEMP/kamui-app" scripts/build-macos-app.sh 0.0.0
+
+  linux-app:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'linux-app')
+    strategy:
+      matrix:
+        # The release builds on these images too; see release.yml.
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Rust toolchain
+        working-directory: desktop
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends desktop-file-utils libwayland-dev libxkbcommon-dev
+      - name: Validate desktop entry
+        run: desktop-file-validate packaging/linux/dev.narasaka.kamui.desktop
+      - name: Test desktop app
+        run: make check-linux-app
+      - name: Build and unpack desktop app archive
+        shell: bash
+        run: |
+          # Not 0.0.0, which an app built without a version reports.
+          make linux-app VERSION=1.2.3
+          mkdir "$RUNNER_TEMP/prefix"
+          tar -xzf dist/Kamui_1.2.3_linux_*.tar.gz -C "$RUNNER_TEMP/prefix"
+          [[ "$("$RUNNER_TEMP/prefix/bin/kamui" --version)" == v1.2.3 ]]
+          [[ "$("$RUNNER_TEMP/prefix/bin/kamui-app" --version)" == "Kamui 1.2.3" ]]
+          "$RUNNER_TEMP/prefix/bin/kamui-app" --list-scenes
 
   browser-smoke:
     needs: changes
@@ -178,7 +217,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [changes, format, lint, test, site, macos-app, browser-smoke, linux-browser-smoke]
+    needs: [changes, format, lint, test, site, macos-app, linux-app, browser-smoke, linux-browser-smoke]
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected job to pass

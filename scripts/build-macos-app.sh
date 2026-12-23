@@ -6,7 +6,7 @@
 # CLI binaries and Homebrew formula, so all of them share one controller build
 # identity.
 #
-# The app itself is Rust (macos/, drawn with Rune). It is built for arm64 and
+# The app itself is Rust (desktop/, drawn with Rune). It is built for arm64 and
 # x86_64 and joined with lipo; KAMUI_APP_ARCHS (for example "arm64") builds
 # fewer, for a toolchain without the other target.
 #
@@ -53,7 +53,7 @@ for architecture in arm64 amd64; do
   )
 done
 
-package_root="${repository_root}/macos"
+package_root="${repository_root}/desktop"
 binaries=()
 for architecture in ${KAMUI_APP_ARCHS:-arm64 x86_64}; do
   case "$architecture" in
@@ -64,7 +64,7 @@ for architecture in ${KAMUI_APP_ARCHS:-arm64 x86_64}; do
       exit 2
       ;;
   esac
-  # From inside macos/, so rustup follows its rust-toolchain.toml.
+  # From inside desktop/, so rustup follows its rust-toolchain.toml.
   (
     cd "$package_root"
     MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --locked --release --target "$target" --bin kamui-app

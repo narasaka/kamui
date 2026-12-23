@@ -12,10 +12,10 @@ import (
 	"testing"
 )
 
-var allCIGroups = []string{"go", "macos-app", "browser-smoke", "site"}
+var allCIGroups = []string{"go", "macos-app", "linux-app", "browser-smoke", "site"}
 
 // Every group that builds or tests Kamui's code, but not the website.
-var codeCIGroups = []string{"go", "macos-app", "browser-smoke"}
+var codeCIGroups = []string{"go", "macos-app", "linux-app", "browser-smoke"}
 
 func TestCIJobsSelectsGroupsForChangedPaths(t *testing.T) {
 	for _, test := range []struct {
@@ -26,13 +26,13 @@ func TestCIJobsSelectsGroupsForChangedPaths(t *testing.T) {
 		{name: "nothing changed", want: []string{}},
 		{name: "docs only", paths: []string{"docs/cli.md", "README.md", "assets/logo.svg"}, want: []string{"site"}},
 		{name: "website", paths: []string{"site/src/pages/index.astro"}, want: []string{"site"}},
-		{name: "unchecked files", paths: []string{"assets/logo.svg", "LICENSE"}, want: []string{}},
+		{name: "unchecked files", paths: []string{"assets/logo.svg", ".gitignore"}, want: []string{}},
 		{name: "CLI formula template", paths: []string{"Formula/kamui-cli.rb"}, want: []string{"go"}},
 		{name: "Go change in the CLI bundled with the menu bar app", paths: []string{"internal/proxy/proxy.go"}, want: codeCIGroups},
 		{name: "CLI contract used by the menu bar app", paths: []string{"internal/cliapp/status_json.go"}, want: codeCIGroups},
 		{name: "status fixture read by the menu bar app tests", paths: []string{"internal/cliapp/testdata/status.json"}, want: codeCIGroups},
-		{name: "menu bar app source", paths: []string{"macos/Sources/KamuiMenuBar/AppModel.swift"}, want: []string{"macos-app"}},
-		{name: "menu bar app bundle resources checked by Go tests", paths: []string{"macos/Resources/Info.plist"}, want: []string{"go", "macos-app"}},
+		{name: "desktop app source", paths: []string{"desktop/src/ui/model.rs"}, want: []string{"macos-app", "linux-app"}},
+		{name: "menu bar app bundle resources checked by Go tests", paths: []string{"desktop/Resources/Info.plist"}, want: []string{"go", "macos-app", "linux-app"}},
 		{name: "lint configuration", paths: []string{".golangci.yml"}, want: []string{"go"}},
 		{name: "Go module", paths: []string{"go.mod"}, want: codeCIGroups},
 		{name: "Go checksums", paths: []string{"go.sum"}, want: codeCIGroups},
@@ -40,8 +40,12 @@ func TestCIJobsSelectsGroupsForChangedPaths(t *testing.T) {
 		{name: "session status reported by status --json", paths: []string{"internal/session/session.go"}, want: codeCIGroups},
 		{name: "non-interactive mirroring used by the menu bar app", paths: []string{"internal/app/app.go"}, want: codeCIGroups},
 		{name: "integration tests", paths: []string{"integration/browser_test.go"}, want: []string{"go", "browser-smoke"}},
-		{name: "Makefile", paths: []string{"Makefile"}, want: []string{"go", "macos-app"}},
+		{name: "Makefile", paths: []string{"Makefile"}, want: []string{"go", "macos-app", "linux-app"}},
 		{name: "menu bar app build script", paths: []string{"scripts/build-macos-app.sh"}, want: []string{"go", "macos-app"}},
+		{name: "Linux app build script", paths: []string{"scripts/build-linux-app.sh"}, want: []string{"go", "linux-app"}},
+		{name: "Linux desktop entry", paths: []string{"packaging/linux/dev.narasaka.kamui.desktop"}, want: []string{"go", "linux-app"}},
+		{name: "Arch recipe", paths: []string{"packaging/arch/PKGBUILD"}, want: []string{"go", "linux-app"}},
+		{name: "files packaged with the Linux app", paths: []string{"assets/brand/icon-64.png", "LICENSE"}, want: []string{"linux-app"}},
 		{name: "menu bar app cask", paths: []string{"Casks/kamui.rb"}, want: []string{"go", "macos-app"}},
 		{name: "workflow", paths: []string{"docs/cli.md", ".github/workflows/ci.yml"}, want: allCIGroups},
 		{name: "job selection script", paths: []string{"scripts/ci-jobs.sh"}, want: allCIGroups},
@@ -81,7 +85,7 @@ func TestCIJobsReadsEveryPathAfterSelectingAllGroups(t *testing.T) {
 	if writeErr != nil || closeErr != nil {
 		t.Fatalf("ci-jobs.sh stopped reading its input early: write %v, close %v", writeErr, closeErr)
 	}
-	if got := strings.TrimSpace(output.String()); got != `jobs=["go","macos-app","browser-smoke","site"]` {
+	if got := strings.TrimSpace(output.String()); got != `jobs=["go","macos-app","linux-app","browser-smoke","site"]` {
 		t.Fatalf("ci-jobs.sh printed %q", got)
 	}
 }

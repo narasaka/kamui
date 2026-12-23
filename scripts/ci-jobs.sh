@@ -9,8 +9,9 @@ set -f
 # Each line names a job group and the path globs it covers. In these globs,
 # * also matches /.
 filters='
-go             *.go go.mod go.sum .golangci* Makefile cmd/* internal/* integration/* scripts/* Casks/* Formula/* macos/Resources/*
-macos-app      macos/* Makefile scripts/build-macos-app.sh Casks/* go.mod go.sum cmd/* internal/*
+go             *.go go.mod go.sum .golangci* Makefile cmd/* internal/* integration/* scripts/* Casks/* Formula/* desktop/Resources/* packaging/*
+macos-app      desktop/* Makefile scripts/build-macos-app.sh Casks/* go.mod go.sum cmd/* internal/*
+linux-app      desktop/* Makefile scripts/build-linux-app.sh packaging/* assets/brand/icon* LICENSE go.mod go.sum cmd/* internal/*
 browser-smoke  go.mod go.sum cmd/* internal/* integration/*
 site           site/* docs/* *.md
 '
@@ -20,7 +21,7 @@ ci_paths='.github/* scripts/ci-jobs.sh'
 
 # Paths that no job checks. Any other path that no filter covers selects every
 # group, so new kinds of files are checked until they are given a filter.
-unchecked_paths='assets/* LICENSE .gitignore'
+unchecked_paths='assets/* .gitignore'
 
 matches() {
   local path="$1" pattern
