@@ -53,6 +53,15 @@ answer to Kamui in memory and never stores or logs it. **Cancel** stops
 connecting to that host. For Tailscale sign-in links and keys that need a touch,
 see [when SSH needs to ask you something](menu-bar-app.md#when-ssh-needs-to-ask-you-something).
 
+If a question is withdrawn before you answer it, the next one says so and takes
+no typing until you click its field or a button, or reach one with Tab. That
+keeps the rest of an answer from going to another question.
+
+A question opens the window if it's hidden. On Wayland, a window that is already
+open, such as on another workspace, stays there and requests attention. To bring
+it to you, pick the prompt in [the tray menu](#the-system-tray) or open Kamui
+again.
+
 ## The system tray
 
 On a desktop with a system tray, Kamui adds an icon. Clicking it opens the
@@ -132,9 +141,9 @@ replaces the old background controller, which ends its other sessions.
 - **Kamui isn't in the application launcher, or doesn't start from it.** Run
   the app by its full path: `/usr/bin/kamui-app` for the Arch package,
   `~/.local/bin/kamui-app` for a source install or a release archive, or
-  `bin/kamui-app` inside the `PREFIX` you chose. If that works and the path
-  isn't in `/usr/bin`, add its `bin` directory to your desktop session's `PATH`;
-  see [check your `PATH`](install.md#check-your-path).
+  `bin/kamui-app` inside the `PREFIX` you chose. If that works, see
+  [check your `PATH`](install.md#check-your-path) for what the launcher needs.
+  If you moved a source install, run the install again with its new `PREFIX`.
 - **The app doesn't find `kamui`, or uses the wrong one.** Settings shows the
   one it runs. Press **Find automatically** if you chose one before, then
   [check your `PATH`](install.md#check-your-path).

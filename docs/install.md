@@ -151,12 +151,18 @@ This installs into `~/.local`:
 [Check your `PATH`](#check-your-path), then open **Kamui** from your
 application launcher.
 
+Run only one build at a time in a clone, because builds share its Cargo output.
+If an install is interrupted, run the same command again.
+
 `kamui --version` reports `v0.0.0` for a build from source, including the Arch
 package.
 
-To install somewhere else, pass a directory you can write to, such as
-`make install-linux-app PREFIX="$HOME/apps/kamui"`, then add its `bin` and
-`share` to [your environment](#check-your-path).
+To install somewhere else, pass the absolute path of a directory you can write
+to, such as `make install-linux-app PREFIX="$HOME/apps/kamui"`, then add its
+`bin` and `share` to [your environment](#check-your-path). The path must be
+valid UTF-8 without `%` or control characters, or desktops can't start the app
+from it. The launcher entry names the app by this path, so if you move the
+directory, run the install again with the new `PREFIX`.
 
 ### Prerequisites
 
@@ -235,7 +241,9 @@ it in Bash or Zsh:
 )
 ```
 
-It installs the same files as [a source install](#from-source).
+It installs the same files as [a source install](#from-source), but its launcher
+entry finds the app from its own location. If you unpack the archive somewhere
+else, keep `bin/` and `share/` together in one directory.
 [Check your `PATH`](#check-your-path), then open **Kamui** from your
 application launcher.
 
@@ -261,20 +269,25 @@ export PATH="$HOME/.local/bin:$PATH"
 Then log out and back in. If it prints another path,
 [replace that install](#replacing-another-install).
 
-Your application launcher uses your desktop session's `PATH`, which can differ
-from your login shell's even after you log back in. If **Kamui** isn't in the
-launcher or doesn't start from it, run the app by its full path:
+The launcher entry doesn't need this `PATH`. A source install's entry names the
+app by its full path, and the Arch package's and the archive's find it from
+their own location. Only if your launcher doesn't tell the entry where it is do
+those two use your desktop session's `PATH`, which can differ from your login
+shell's.
+
+If **Kamui** isn't in the launcher or doesn't start from it, run the app by its
+full path:
 
 - the Arch package: `/usr/bin/kamui-app`;
 - a source install or a release archive: `~/.local/bin/kamui-app`;
 - a source install with your own `PREFIX`: `bin/kamui-app` inside it, such as
   `~/apps/kamui/bin/kamui-app`.
 
-`/usr/bin` is normally on every `PATH`. To fix the launcher for either of the
-others, add that `bin` directory to your desktop session's `PATH`. With your own
-`PREFIX`, also add its `share` to `XDG_DATA_DIRS`, so the launcher lists Kamui.
-Keep the entries already there, or the default `/usr/local/share:/usr/share` if
-it's unset, so your other apps stay listed:
+If a release archive's entry is listed but doesn't start, add `~/.local/bin` to
+your desktop session's `PATH`. With your own `PREFIX`, add its `share` to
+`XDG_DATA_DIRS`, so the launcher lists Kamui. Keep the entries already there, or
+the default `/usr/local/share:/usr/share` if it's unset, so your other apps stay
+listed:
 
 ```sh
 export XDG_DATA_DIRS="$HOME/apps/kamui/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
@@ -519,8 +532,12 @@ covers only the CLI binaries, and `linux-app-checksums.txt`, which covers both
 Linux archives. Finally, `scripts/update-homebrew-tap.rb` writes `kamui-cli.rb`
 and `Casks/kamui.rb` to the tap from this repository's `Formula/kamui-cli.rb`
 and `Casks/kamui.rb` templates. The cask records the macOS archive's SHA-256,
-which neither file lists. Do not update the published formula or cask manually
-before the tag exists.
+which neither file lists.
+
+Nothing is published unless both Linux archives build. The release notes start
+with the archives' glibc requirement; if the release already exists, the workflow
+adds that notice above its notes unless they have it. Do not update the published
+formula or cask manually before the tag exists.
 
 Maintainers can reproduce the release's CLI binaries with:
 
