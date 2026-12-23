@@ -1,88 +1,99 @@
-//! The app's settings: Rune's store, one JSON file at
+//! The app's settings: one JSON file at
 //! `$XDG_CONFIG_HOME/dev.narasaka.kamui/prefs.json`. The kamui CLI's own
 //! configuration stays in `$XDG_CONFIG_HOME/kamui`.
 //!
-//! Rune writes the file readable by everyone, and it names the user's
-//! hosts, so its directory is made private before every use. Where that
-//! can't be done the settings last until Kamui quits.
+//! The settings name the user's hosts, so only the user can read the file
+//! and its directory. Rune's own store has the same format, but makes both
+//! readable by everyone. Where the directory can't be made private the
+//! settings last until Kamui quits.
 
 use std::cell::RefCell;
-use std::io;
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
-use rune::prefs::{Prefs as Store, PrefsError};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::private_directory;
 use crate::core::destination;
 use crate::ui::model::RECENT_LIMIT;
 
+const FILE: &str = "prefs.json";
 const EXECUTABLE: &str = "executable";
 const ONBOARDED: &str = "onboarded";
 const RECENTS: &str = "recents";
 
-pub struct Prefs(RefCell<Store>);
+type Values = BTreeMap<String, Value>;
+
+pub struct Prefs {
+    values: RefCell<Values>,
+    /// Where they are saved; None keeps them until Kamui quits.
+    directory: RefCell<Option<PathBuf>>,
+}
 
 impl Prefs {
     /// The settings kept in `directory`, which is Kamui's own.
     pub fn open(directory: &Path) -> Self {
-        Self::new(match private_directory(directory) {
-            Ok(()) => Store::at(directory.join("prefs.json")),
+        let (values, directory) = match private_directory(directory) {
+            Ok(()) => (load(&directory.join(FILE)), Some(directory.to_owned())),
             Err(error) => {
                 not_saved(directory, &error);
-                Store::memory()
+                (Values::new(), None)
             }
-        })
-    }
-
-    fn new(store: Store) -> Self {
-        Self(RefCell::new(store))
-    }
-
-    /// Makes a change and saves it, which Rune does at once. A setting that
-    /// can't be saved still holds until Kamui quits.
-    fn save(&self, change: impl FnOnce(&mut Store) -> Result<(), PrefsError>) {
-        let mut store = self.0.borrow_mut();
-        // Rune would make a directory that has gone since with the usual,
-        // open permissions.
-        if let Some(directory) = store.path().and_then(Path::parent)
-            && let Err(error) = private_directory(directory)
-        {
-            not_saved(directory, &error);
-            *store = in_memory(&store);
+        };
+        Self {
+            values: RefCell::new(values),
+            directory: RefCell::new(directory),
         }
-        if let Err(error) = change(&mut store) {
-            eprintln!("kamui-app: {error}");
+    }
+
+    fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        serde_json::from_value(self.values.borrow().get(key)?.clone()).ok()
+    }
+
+    /// Changes a setting, or removes it, and saves at once. One that can't be
+    /// saved still holds until Kamui quits.
+    fn set(&self, key: &str, value: Option<Value>) {
+        let mut values = self.values.borrow_mut();
+        match value {
+            Some(value) => values.insert(key.into(), value),
+            None => values.remove(key),
+        };
+        let mut kept_in = self.directory.borrow_mut();
+        let Some(directory) = kept_in.as_deref() else {
+            return;
+        };
+        if let Err(error) = private_directory(directory) {
+            not_saved(directory, &error);
+            *kept_in = None;
+        } else if let Err(error) = write(directory, &values) {
+            eprintln!("kamui-app: can't save settings: {error}");
         }
     }
 
     pub fn executable(&self) -> Option<String> {
-        self.0
-            .borrow()
-            .get::<String>(EXECUTABLE)
+        self.get::<String>(EXECUTABLE)
             .filter(|path| !path.is_empty())
     }
 
     pub fn set_executable(&self, path: Option<&str>) {
-        self.save(|store| match path {
-            Some(path) => store.set(EXECUTABLE, path),
-            None => store.remove(EXECUTABLE),
-        });
+        self.set(EXECUTABLE, path.map(Value::from));
     }
 
     pub fn onboarded(&self) -> bool {
-        self.0.borrow().get(ONBOARDED).unwrap_or(false)
+        self.get(ONBOARDED).unwrap_or(false)
     }
 
     pub fn set_onboarded(&self, done: bool) {
-        self.save(|store| store.set(ONBOARDED, &done));
+        self.set(ONBOARDED, Some(done.into()));
     }
 
     /// Recent destinations, most recent first. Values that are not valid
     /// destinations are dropped, so an edited file can't pass an option to
     /// ssh.
     pub fn recents(&self) -> Vec<String> {
-        let stored: Vec<String> = self.0.borrow().get(RECENTS).unwrap_or_default();
+        let stored: Vec<String> = self.get(RECENTS).unwrap_or_default();
         let mut recents: Vec<String> = Vec::new();
         for value in stored {
             if let Ok(destination) = destination::validate(&value)
@@ -96,7 +107,7 @@ impl Prefs {
     }
 
     pub fn set_recents(&self, recents: &[String]) {
-        self.save(|store| store.set(RECENTS, recents));
+        self.set(RECENTS, Some(recents.into()));
     }
 }
 
@@ -107,15 +118,29 @@ fn not_saved(directory: &Path, error: &io::Error) {
     );
 }
 
-/// The settings in `store`, kept only until Kamui quits.
-fn in_memory(store: &Store) -> Store {
-    let mut kept = Store::memory();
-    for key in [EXECUTABLE, ONBOARDED, RECENTS] {
-        if let Some(value) = store.get::<Value>(key) {
-            kept.set(key, &value).expect("nothing is written");
-        }
-    }
-    kept
+/// What `file` holds. One that isn't settings is moved to `prefs.json.bad`
+/// rather than written over.
+fn load(file: &Path) -> Values {
+    let Ok(bytes) = std::fs::read(file) else {
+        return Values::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+        eprintln!("kamui-app: {} can't be read: {error}", file.display());
+        let _ = std::fs::rename(file, file.with_added_extension("bad"));
+        Values::new()
+    })
+}
+
+/// Replaces the file whole. The new one is the user's alone from the moment
+/// it exists, and a directory that has gone is not made again here, where it
+/// would be open to everyone.
+fn write(directory: &Path, values: &Values) -> io::Result<()> {
+    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+    serde_json::to_writer_pretty(&mut staged, values)?;
+    staged.flush()?;
+    staged.as_file().sync_all()?;
+    staged.persist(directory.join(FILE))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -164,7 +189,59 @@ mod tests {
         std::fs::remove_dir(&directory).unwrap();
         prefs.set_recents(&["a@b".into()]);
         assert_eq!(mode(&directory), 0o700, "one that went away meanwhile");
+        assert_eq!(mode(&directory.join("prefs.json")), 0o600);
         assert_eq!(Prefs::open(&directory).recents(), ["a@b"]);
+    }
+
+    #[test]
+    fn a_directory_lost_after_the_check_is_not_made_again() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("kamui");
+        let values = Values::from([(ONBOARDED.into(), true.into())]);
+
+        private_directory(&directory).unwrap();
+        std::fs::remove_dir(&directory).unwrap();
+        let error = write(&directory, &values).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(!directory.exists());
+
+        // Even in a directory others can read, the file is the user's alone.
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::set_permissions(&directory, Permissions::from_mode(0o755)).unwrap();
+        write(&directory, &values).unwrap();
+        assert_eq!(mode(&directory.join(FILE)), 0o600);
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn settings_an_older_or_newer_kamui_wrote_are_kept() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join(FILE);
+        std::fs::write(&file, r#"{"recents": ["a@b"], "later": {"x": 1}}"#).unwrap();
+        std::fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
+
+        let prefs = Prefs::open(directory.path());
+        assert_eq!(prefs.recents(), ["a@b"]);
+        prefs.set_onboarded(true);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "{\n  \"later\": {\n    \"x\": 1\n  },\n  \"onboarded\": true,\n  \"recents\": [\n    \"a@b\"\n  ]\n}"
+        );
+        assert_eq!(mode(&file), 0o600);
+    }
+
+    #[test]
+    fn a_file_that_is_not_settings_is_set_aside() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join(FILE), "{ not json").unwrap();
+        let prefs = Prefs::open(directory.path());
+        assert!(!prefs.onboarded());
+        prefs.set_onboarded(true);
+        assert!(Prefs::open(directory.path()).onboarded());
+        assert_eq!(
+            std::fs::read(directory.path().join("prefs.json.bad")).unwrap(),
+            b"{ not json"
+        );
     }
 
     #[test]
@@ -211,16 +288,16 @@ mod tests {
 
     #[test]
     fn an_edited_file_cannot_pass_ssh_an_option() {
-        let mut store = Store::memory();
+        let directory = tempfile::tempdir().unwrap();
+        let prefs = Prefs::open(directory.path());
         let many = (0..20).map(|i| format!("host{i}"));
         let stored: Vec<String> = ["-oProxyCommand=evil", "a b", "pi", "pi"]
             .map(String::from)
             .into_iter()
             .chain(many)
             .collect();
-        store.set(RECENTS, &stored).unwrap();
-        store.set(ONBOARDED, "not a bool").unwrap();
-        let prefs = Prefs::new(store);
+        prefs.set_recents(&stored);
+        prefs.set(ONBOARDED, Some("not a bool".into()));
         let recents = prefs.recents();
         assert_eq!(recents[..2], ["pi", "host0"]);
         assert_eq!(recents.len(), RECENT_LIMIT);
