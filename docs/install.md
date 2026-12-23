@@ -155,9 +155,8 @@ application launcher.
 package.
 
 To install somewhere else, pass a directory you can write to, such as
-`make install-linux-app PREFIX="$HOME/apps/kamui"`. Its `bin` must then be on
-your `PATH`, and its `share` in `XDG_DATA_DIRS` for the launcher to list
-Kamui.
+`make install-linux-app PREFIX="$HOME/apps/kamui"`, then add its `bin` and
+`share` to [your environment](#check-your-path).
 
 ### Prerequisites
 
@@ -243,15 +242,17 @@ application launcher.
 ### Check your PATH
 
 A source install, a release archive, and the CLI binary put `kamui` in
-`~/.local/bin`. See which one your shell finds:
+`~/.local/bin`, or in the `bin` of the `PREFIX` you chose for a source install.
+See which one your shell finds:
 
 ```sh
 command -v kamui
 ```
 
-This should print `.local/bin/kamui` in your home directory. If it prints
-nothing, add this line to your login shell's profile, such as `~/.profile`, or
-`~/.zprofile` for zsh:
+This should print that copy's full path, such as `/home/you/.local/bin/kamui` or
+`/home/you/apps/kamui/bin/kamui`. If it prints nothing, add this line to your
+login shell's profile, such as `~/.profile`, or `~/.zprofile` for zsh. If you
+chose a `PREFIX`, use it in place of `$HOME/.local`:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -270,9 +271,16 @@ launcher or doesn't start from it, run the app by its full path:
   `~/apps/kamui/bin/kamui-app`.
 
 `/usr/bin` is normally on every `PATH`. To fix the launcher for either of the
-others, add that `bin` directory to your desktop session's `PATH`, and with your
-own `PREFIX`, its `share` to `XDG_DATA_DIRS`. Then log out and back in. Where to
-set them depends on your desktop.
+others, add that `bin` directory to your desktop session's `PATH`. With your own
+`PREFIX`, also add its `share` to `XDG_DATA_DIRS`, so the launcher lists Kamui.
+Keep the entries already there, or the default `/usr/local/share:/usr/share` if
+it's unset, so your other apps stay listed:
+
+```sh
+export XDG_DATA_DIRS="$HOME/apps/kamui/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+```
+
+Then log out and back in. Where to set them depends on your desktop.
 
 ### Replacing another install
 
