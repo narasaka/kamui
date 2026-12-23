@@ -70,12 +70,18 @@ fn entry(executable: &Path) -> Result<String, String> {
         .to_str()
         .filter(|path| !path.chars().any(char::is_control))
         .ok_or("Kamui's own path has characters an autostart entry can't hold.")?;
+    // Exec spells it "%%", but GLib looks for the program before it reads that
+    // and drops the whole entry.
+    if path.contains('%') {
+        return Err(format!(
+            "Kamui can't open at login from {path}, because desktops can't start a path with \"%\" in it. Move Kamui and try again."
+        ));
+    }
     // Exec quotes its argument, then the file format escapes backslashes.
     let mut argument = String::new();
     for c in path.chars() {
         match c {
             '"' | '`' | '$' | '\\' => argument.extend(['\\', c]),
-            '%' => argument.push_str("%%"),
             c => argument.push(c),
         }
     }
@@ -147,13 +153,24 @@ mod tests {
 
     #[test]
     fn a_path_is_quoted_for_exec() {
-        let entry = entry(Path::new(r#"/opt/My $App/100%/a"b\c"#)).unwrap();
+        let entry = entry(Path::new(r#"/opt/My $App/a"b\c"#)).unwrap();
         assert!(
-            entry.contains(r#"Exec="/opt/My \\$App/100%%/a\\"b\\\\c" --background"#),
+            entry.contains(r#"Exec="/opt/My \\$App/a\\"b\\\\c" --background"#),
             "{entry}"
         );
-        assert!(entry.contains("TryExec=/opt/My $App/100%/a\"b\\\\c\n"));
+        assert!(entry.contains("TryExec=/opt/My $App/a\"b\\\\c\n"));
         assert!(super::entry(Path::new("/opt/a\nExec=evil")).is_err());
+    }
+
+    #[test]
+    fn a_path_desktops_cannot_start_is_refused_and_nothing_is_written() {
+        let config = tempfile::tempdir().unwrap();
+        let autostart = Autostart::new(config.path(), Some("/opt/100%/kamui-app".into()));
+        let error = autostart.set(true).unwrap_err();
+        assert!(error.contains("/opt/100%/kamui-app"), "{error}");
+        assert!(!autostart.enabled());
+        assert_eq!(std::fs::read_dir(config.path()).unwrap().count(), 0);
+        autostart.set(false).unwrap();
     }
 
     #[test]
