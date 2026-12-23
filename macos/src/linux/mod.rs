@@ -71,6 +71,11 @@ struct LinuxBackend {
     prefs: Prefs,
     autostart: Autostart,
     icon: SharedIcon,
+    /// What Rune last reported. It stays as it is when the window closes:
+    /// Wayland reports no lost focus then, and Rune, which reports only
+    /// changes, says nothing when the next window gets the keyboard. It is
+    /// wrong for a next window that opens without the keyboard, such as
+    /// behind a fullscreen one, until that window has had it once.
     focused: Cell<bool>,
     quitting: Arc<AtomicBool>,
 }
@@ -147,10 +152,6 @@ impl Backend for LinuxBackend {
         self.focused.set(focused);
     }
 
-    fn window_closed(&self) {
-        self.focused.set(false);
-    }
-
     fn quit(&self) {
         self.quitting.store(true, Ordering::SeqCst);
         self.engine.handle.quit();
@@ -177,14 +178,16 @@ static REMAPPING: AtomicBool = AtomicBool::new(false);
 /// real input, and Omarchy's launcher and tray give none. New windows do get
 /// the keyboard there, so a window left behind is opened anew, which also
 /// brings it to the workspace the user is on. The model keeps everything it
-/// shows.
+/// shows. One that this opens is new already, however long it takes to get
+/// the keyboard.
 fn activate(engine: &Engine, wayland: bool, token: Option<String>) {
     let handle = engine.handle.clone();
+    let was_open = handle.is_visible();
     match token {
         Some(token) => handle.activate(token),
         None => handle.open(),
     }
-    if !wayland {
+    if !may_be_left_behind(wayland, was_open) {
         return;
     }
     std::thread::spawn(move || {
@@ -206,6 +209,11 @@ fn activate(engine: &Engine, wayland: bool, token: Option<String>) {
             false
         });
     });
+}
+
+/// Whether a window the user asked for may stay where they don't see it.
+fn may_be_left_behind(wayland: bool, was_open: bool) -> bool {
+    wayland && was_open
 }
 
 /// An absolute directory from the environment, else one under the home
@@ -516,6 +524,37 @@ mod tests {
         );
         assert_eq!(config(&[]), None);
         assert_eq!(xdg(vars(&[("HOME", "/h")]), "XDG_RUNTIME_DIR", None), None);
+    }
+
+    #[test]
+    fn closing_the_window_keeps_the_focus_rune_last_reported() {
+        let root = tempfile::tempdir().unwrap();
+        let app = App::new(crate::ui::spec());
+        let backend = Rc::new(LinuxBackend {
+            engine: Engine::new(app.handle(), HashMap::new(), None, None),
+            prefs: Prefs::open(&root.path().join("prefs")),
+            autostart: Autostart::new(root.path(), None),
+            icon: SharedIcon::default(),
+            focused: Cell::new(false),
+            quitting: Arc::default(),
+        });
+        let mut m = Model::new(backend.clone());
+        m.tray = true;
+        let mut tx = Tx::default();
+        on_focus(&mut m, true, &mut tx);
+        on_close(&mut m, &mut tx);
+        assert!(!backend.window_in_front(), "nothing is open");
+        // Rune doesn't report the next window's focus: nothing changed.
+        assert!(backend.focused.get());
+        on_focus(&mut m, false, &mut tx);
+        assert!(!backend.focused.get());
+    }
+
+    #[test]
+    fn only_a_window_that_was_open_can_be_left_behind() {
+        assert!(may_be_left_behind(true, true));
+        assert!(!may_be_left_behind(true, false), "it is new already");
+        assert!(!may_be_left_behind(false, true), "X11 can focus it");
     }
 
     #[test]
