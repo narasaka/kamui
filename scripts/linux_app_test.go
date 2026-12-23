@@ -132,13 +132,13 @@ func TestInstallLinuxAppReplacesAnOlderInstall(t *testing.T) {
 
 func TestInstallLinuxAppLauncherNamesItsOwnApp(t *testing.T) {
 	root := t.TempDir()
-	output, err := runBuildLinuxApp(t, nil, "1.2.3", "--install", root+"/a b;&'é=$HOME`id`\"\\s")
+	output, err := runBuildLinuxApp(t, nil, "1.2.3", "--install", root+"/a b;&'é$HOME`id`\"\\s")
 	if err != nil {
 		t.Fatalf("build-linux-app.sh --install: %v: %s", err, output)
 	}
-	prefix := filepath.Join(root, "a b;&'é=$HOME`id`\"\\s")
+	prefix := filepath.Join(root, "a b;&'é$HOME`id`\"\\s")
 	entry := readFile(t, linuxDesktopEntry(prefix))
-	want := "\nExec=\"" + root + `/a b;&'é=\\$HOME\\` + "`id\\\\`" + `\\"\\\\s/bin/kamui-app"` + "\n"
+	want := "\nExec=\"" + root + `/a b;&'é\\$HOME\\` + "`id\\\\`" + `\\"\\\\s/bin/kamui-app"` + "\n"
 	if !strings.Contains(entry, want) || strings.Count(entry, "Exec=") != 1 {
 		t.Errorf("installed desktop entry lacks the one line %q:\n%s", strings.TrimSpace(want), entry)
 	}
@@ -147,7 +147,7 @@ func TestInstallLinuxAppLauncherNamesItsOwnApp(t *testing.T) {
 }
 
 func TestInstallLinuxAppRejectsPrefixesThatDesktopsCannotStart(t *testing.T) {
-	for _, name := range []string{"100%", "a\nb", "trailing\n", "a\x01b", "a\xffb"} {
+	for _, name := range []string{"100%", "a=b", "a\nb", "trailing\n", "a\x01b", "a\xffb"} {
 		root := t.TempDir()
 		output, err := runBuildLinuxApp(t, nil, "1.2.3", "--install", filepath.Join(root, name))
 		if err == nil || !strings.Contains(string(output), "desktops cannot start an app from a PREFIX") {
@@ -195,6 +195,10 @@ func TestLinuxDesktopEntryMatchesInstalledFiles(t *testing.T) {
 // Without its own path, the entry must not take the root folder for its prefix:
 // /bin can hold another kamui-app than the one the user put first on PATH.
 func TestLinuxDesktopEntryWithoutItsPathUsesPATH(t *testing.T) {
+	// On macOS, gio launch always fails, even when Homebrew installed gio.
+	if runtime.GOOS != "linux" {
+		t.Skip("the desktop entry is only for Linux")
+	}
 	gio, err := exec.LookPath("gio")
 	if err != nil {
 		t.Skip("gio is not installed")

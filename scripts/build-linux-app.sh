@@ -31,10 +31,11 @@ if [[ $# -eq 3 ]]; then
     echo "PREFIX must be an absolute path: '$prefix'" >&2
     exit 2
   fi
-  # GLib looks for a program before it reads "%%" as "%", and a desktop entry
-  # holds only UTF-8 without control characters.
-  if [[ "$prefix" == *[%[:cntrl:]]* ]] || ! iconv -f UTF-8 -t UTF-8 <<< "$prefix" > /dev/null 2>&1; then
-    printf 'desktops cannot start an app from a PREFIX with "%%", control characters, or invalid UTF-8: %q\n' "$prefix" >&2
+  # The desktop entry specification forbids "=" in a program's path. GLib looks
+  # for a program before it reads "%%" as "%", and a desktop entry holds only
+  # UTF-8 without control characters.
+  if [[ "$prefix" == *[%=[:cntrl:]]* ]] || ! iconv -f UTF-8 -t UTF-8 <<< "$prefix" > /dev/null 2>&1; then
+    printf 'desktops cannot start an app from a PREFIX with "%%", "=", control characters, or invalid UTF-8: %q\n' "$prefix" >&2
     exit 2
   fi
   prefix="$(realpath --canonicalize-missing --no-symlinks -- "$prefix")"
