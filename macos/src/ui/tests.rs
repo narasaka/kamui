@@ -119,7 +119,8 @@ fn every_scene_draws_in_both_appearances_on_both_platforms() {
             let mut m = scenes::fixture();
             scenes::on(&mut m, platform);
             scene(&mut m);
-            let platform = m.platform;
+            let platform = scenes::only_on(name).unwrap_or(platform);
+            assert_eq!(m.platform, platform, "scene {name} changed desktop");
             let mut rt = Runtime::new(
                 m,
                 view,

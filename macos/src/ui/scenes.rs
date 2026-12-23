@@ -215,6 +215,19 @@ fn fresh(m: &mut Model) {
 /// A named state for a snapshot.
 pub type Scene = (&'static str, fn(&mut Model));
 
+/// The one desktop a scene is for, where the other has no such state. Every
+/// other scene draws on whichever desktop the fixture is on.
+pub fn only_on(scene: &str) -> Option<Platform> {
+    match scene {
+        // Only the Mac app updates itself.
+        "update" | "update-bundled" | "update-installing" | "update-failed" | "settings-update"
+        | "settings-current" => Some(Platform::Mac),
+        // Only a Linux desktop may show no tray.
+        "done-no-tray" | "settings-no-tray" => Some(Platform::Linux),
+        _ => None,
+    }
+}
+
 pub static SCENES: &[Scene] = &[
     ("welcome", |m| {
         fresh(m);
@@ -335,7 +348,6 @@ pub static SCENES: &[Scene] = &[
         }
     }),
     ("done", |m| tour(m, Step::Done)),
-    // A Linux desktop that shows no tray.
     ("done-no-tray", |m| {
         without_tray(m);
         tour(m, Step::Done);
@@ -456,7 +468,6 @@ pub static SCENES: &[Scene] = &[
             &format!("{text}\nVerification code: "),
         );
     }),
-    // Only the Mac app updates itself.
     ("update", available),
     ("update-bundled", |m| {
         available(m);
