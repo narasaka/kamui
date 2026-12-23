@@ -404,11 +404,13 @@ fn port_stop_dialog(p: Paint, stop: &PortStop, computer: &str, layer: &mut Vec<E
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
     use std::sync::{Arc, Mutex};
 
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     use super::super::onboarding::{Step, Tour};
+    use super::super::scenes::Recorder;
     use super::super::{SIZE, prompt_is_inline, scenes, view};
     use super::*;
     use crate::core::KamuiError;
@@ -801,6 +803,152 @@ mod tests {
         assert_eq!(*lab.lock().unwrap(), "");
         assert_eq!(rt.state.answer.text, "");
         assert!(rt.find("replaced").is_some());
+    }
+
+    /// The tour's Connect step, with nothing typed or picked yet.
+    fn picker() -> (Runtime<Model>, Rc<Recorder>) {
+        let (mut m, recorder) = scenes::recorded();
+        m.executable = Some("/usr/bin/kamui".into());
+        m.loaded = true;
+        m.hosts = vec!["pi".into(), "lab".into()];
+        m.tour = Some(Tour::at(Step::Connect));
+        (window(m), recorder)
+    }
+
+    fn connections(recorder: &Recorder) -> Vec<String> {
+        recorder
+            .calls()
+            .into_iter()
+            .filter(|c| c.starts_with("connect "))
+            .collect()
+    }
+
+    /// Connects from the tour, typing `host` in the field or picking its row.
+    fn start(rt: &mut Runtime<Model>, host: &str, typed: bool) {
+        if typed {
+            click(rt, "destination");
+            type_text(rt, host);
+        } else {
+            click(rt, &format!("host-{host}"));
+        }
+        key(rt, Key::Enter);
+        settle(rt);
+    }
+
+    fn fail(rt: &mut Runtime<Model>, host: &'static str) {
+        rt.update(move |m, tx| {
+            m.connect_finished(host, Err(KamuiError::CommandFailed("closed".into())), tx);
+        });
+    }
+
+    #[test]
+    fn typing_for_a_failed_tour_connection_never_reaches_the_picker() {
+        for typed in [true, false] {
+            // kamui may withdraw the question before the connection ends, and
+            // keys may arrive before the window redraws.
+            for (withdrawn_first, redrawn) in [(false, true), (false, false), (true, true)] {
+                let case = format!("typed {typed}, {withdrawn_first}, {redrawn}");
+                let (mut rt, recorder) = picker();
+                start(&mut rt, "pi", typed);
+                assert_eq!(connections(&recorder), ["connect pi"], "{case}");
+                let written = arrive(&mut rt, "pi", 1, PromptKind::Secret);
+                assert!(rt.has_secure_focus(), "{case}");
+                type_text(&mut rt, "open ");
+                if withdrawn_first {
+                    withdraw(&mut rt, "pi", 1);
+                    type_text(&mut rt, "ses");
+                    settle(&mut rt);
+                }
+                fail(&mut rt, "pi");
+                if redrawn {
+                    settle(&mut rt);
+                }
+                for c in "ame now".chars() {
+                    rt.key(event(Key::Text(c.to_string())));
+                }
+                rt.key(event(Key::Enter));
+                settle(&mut rt);
+                type_text(&mut rt, " x");
+                key(&mut rt, Key::Enter);
+                settle(&mut rt);
+
+                assert_eq!(
+                    rt.state.destination.text,
+                    if typed { "pi" } else { "" },
+                    "{case}"
+                );
+                assert_eq!(rt.state.answer.text, "", "{case}");
+                assert!(
+                    !rt.elements().iter().any(|e| e
+                        .text
+                        .as_deref()
+                        .is_some_and(|t| t.contains("ame") || t.contains("now"))),
+                    "{case}: nothing shows the rest of the answer"
+                );
+                assert_eq!(connections(&recorder), ["connect pi"], "{case}");
+                assert_eq!(*written.lock().unwrap(), "", "{case}");
+                assert!(rt.find("failure").is_some(), "{case}: the page says why");
+
+                // Try again connects to the same host, whose question takes
+                // typing as usual.
+                click(&mut rt, "connect");
+                settle(&mut rt);
+                assert_eq!(
+                    connections(&recorder),
+                    ["connect pi", "connect pi"],
+                    "{case}"
+                );
+                let retried = arrive(&mut rt, "pi", 2, PromptKind::Secret);
+                type_text(&mut rt, "hunter2");
+                key(&mut rt, Key::Enter);
+                assert_eq!(*retried.lock().unwrap(), answered(2, "hunter2"), "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn return_connects_again_once_the_user_picks_or_types_a_host() {
+        for typed in [true, false] {
+            for retype in [true, false] {
+                let (mut rt, recorder) = picker();
+                start(&mut rt, "pi", typed);
+                arrive(&mut rt, "pi", 1, PromptKind::Secret);
+                type_text(&mut rt, "half");
+                fail(&mut rt, "pi");
+                settle(&mut rt);
+                if retype {
+                    click(&mut rt, "destination");
+                    rt.key(event(Key::Command('a')));
+                    // Validation still answers on the page.
+                    type_text(&mut rt, "-lab");
+                    key(&mut rt, Key::Enter);
+                    settle(&mut rt);
+                    assert_eq!(connections(&recorder), ["connect pi"]);
+                    assert!(rt.state.failures.contains_key("-lab"));
+                    rt.key(event(Key::Command('a')));
+                    type_text(&mut rt, "lab");
+                    key(&mut rt, Key::Enter);
+                } else {
+                    start(&mut rt, "lab", false);
+                }
+                assert_eq!(connections(&recorder), ["connect pi", "connect lab"]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tour_connection_that_fails_after_its_answer_keeps_the_field_ready() {
+        let (mut rt, recorder) = picker();
+        start(&mut rt, "pi", true);
+        let written = arrive(&mut rt, "pi", 1, PromptKind::Secret);
+        type_text(&mut rt, "wrong");
+        key(&mut rt, Key::Enter);
+        assert_eq!(*written.lock().unwrap(), answered(1, "wrong"));
+        fail(&mut rt, "pi");
+        settle(&mut rt);
+        type_text(&mut rt, "2");
+        key(&mut rt, Key::Enter);
+        assert_eq!(connections(&recorder), ["connect pi", "connect pi2"]);
     }
 
     #[test]

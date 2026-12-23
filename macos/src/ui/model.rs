@@ -817,6 +817,10 @@ impl Model {
             .retain(|p| !(p.destination == destination && p.prompt.id == id));
         if front == Some((destination.to_owned(), id)) {
             self.answer = TextEdit::new("");
+            // The tour's field hides while connecting and keeps the focus it
+            // had. It comes back when the connection ends, and must not take
+            // the rest of the answer in the open.
+            self.destination.focused = false;
             self.withdrawn = Some(destination.to_owned());
         }
     }

@@ -199,6 +199,11 @@ fn pick(m: &mut Model, host: &str) {
         tour.choice = Some(host.to_owned());
     }
     m.destination = TextEdit::new("");
+    if m.prompts.is_empty() {
+        // The user has moved on from a withdrawn question, so Return
+        // connects again.
+        m.withdrawn = None;
+    }
 }
 
 /// Connects to the picked host, or to what the field holds.
@@ -843,13 +848,19 @@ fn connect_page(p: Paint, m: &Model, tour: &Tour) -> El {
         "Connect"
     };
     let button = (!asking).then(|| {
+        let connect = primary(label)
+            .disabled(!ready || pending || tour.advance_at.is_some())
+            .on_press(connect)
+            .build(p.k)
+            .key("connect");
         staggered(
-            primary(label)
-                .disabled(!ready || pending || tour.advance_at.is_some())
-                .on_press(connect)
-                .build(p.k)
-                .key("connect")
-                .default_button(),
+            // Return may still be meant for a question that was withdrawn,
+            // so it connects only once the user picks or types a host.
+            if m.withdrawn.is_none() {
+                connect.default_button()
+            } else {
+                connect
+            },
             2.0,
         )
     });
