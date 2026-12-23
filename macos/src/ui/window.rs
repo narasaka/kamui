@@ -827,6 +827,12 @@ fn error_row(p: Paint, key: &str, title: &str, detail: &str) -> El {
 
 fn connect_page(p: Paint, m: &Model) -> (El, Vec<El>) {
     let head = header(p, "Connect", None, Vec::new());
+    let connect = Button::new("Connect")
+        .variant(ButtonVariant::Contrast)
+        .disabled(m.destination.text.trim().is_empty() || m.executable.is_none())
+        .on_press(Model::connect_typed)
+        .build(p.k)
+        .key("connect");
     let field = row()
         .key("new")
         .w_full()
@@ -845,15 +851,13 @@ fn connect_page(p: Paint, m: &Model) -> (El, Vec<El>) {
                 .key("destination")
                 .grow(1.0),
         )
-        .child(
-            Button::new("Connect")
-                .variant(ButtonVariant::Contrast)
-                .disabled(m.destination.text.trim().is_empty() || m.executable.is_none())
-                .on_press(Model::connect_typed)
-                .build(p.k)
-                .key("connect")
-                .default_button(),
-        );
+        // Return may still be meant for a question that was withdrawn. In the
+        // field it connects whatever this button does.
+        .child(if m.withdrawn.is_none() {
+            connect.default_button()
+        } else {
+            connect
+        });
     let mut body = vec![section(p, "destination", "Any destination", vec![field])];
     let recents = m.recent_destinations();
     if !recents.is_empty() {

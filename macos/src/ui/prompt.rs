@@ -6,12 +6,15 @@
 //! shown. Answers live only in memory until they are written to kamui's
 //! standard input, and the field is cleared when the prompt ends.
 
-use rune::{El, col, row, text};
+use rune::{El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, TextInput};
 
 use super::model::{Model, PendingPrompt, PortStop};
 use super::theme::{DESCRIPTION, Paint};
 use crate::core::prompt::PromptKind;
+
+/// The element that takes focus from a withdrawn prompt's dialog.
+const WITHDRAWN: &str = "withdrawn";
 
 pub fn title(prompt: &PendingPrompt) -> String {
     match prompt.prompt.kind {
@@ -156,6 +159,21 @@ pub fn inline_prompt(p: Paint, m: &Model, prompt: &PendingPrompt) -> El {
 /// Everything that floats over the window: the front prompt (unless the
 /// tour shows it inline), a sign-in link to confirm, and messages.
 pub fn layer(p: Paint, m: &Model, inline: bool, layer: &mut Vec<El>) {
+    if m.withdrawn.is_some() {
+        // Rune gives focus back to what had it before a dialog, such as a
+        // half-typed destination or a button. This takes it instead, unseen,
+        // so the rest of the answer goes nowhere until the user picks a
+        // control.
+        layer.push(
+            el().key(WITHDRAWN)
+                .absolute(0.0, 0.0)
+                .size(1.0, 1.0)
+                .label(super::TITLE)
+                .focusable(true)
+                .tab_index(-1)
+                .no_focus_ring(),
+        );
+    }
     if let Some(prompt) = m.front_prompt().filter(|_| !inline) {
         let serial = prompt.serial;
         let body = prompt.prompt.text.trim();
@@ -185,6 +203,10 @@ pub fn layer(p: Paint, m: &Model, inline: bool, layer: &mut Vec<El>) {
             )
             .on_close(move |m: &mut Model| m.decline_prompt(serial))
             .build(p.k, layer);
+        // Applies only if the prompt is withdrawn, when the element exists.
+        if let Some(dialog) = layer.pop() {
+            layer.push(dialog.focus_return(WITHDRAWN));
+        }
         return;
     }
     if let Some(sign_in) = m.sign_ins.first() {
@@ -409,6 +431,7 @@ mod tests {
 
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
+    use super::super::model::Page;
     use super::super::onboarding::{Step, Tour};
     use super::super::scenes::Recorder;
     use super::super::{SIZE, prompt_is_inline, scenes, view};
@@ -949,6 +972,161 @@ mod tests {
         type_text(&mut rt, "2");
         key(&mut rt, Key::Enter);
         assert_eq!(connections(&recorder), ["connect pi", "connect pi2"]);
+    }
+
+    /// The sessions window's Connect page, with nothing typed yet.
+    fn connect_page() -> (Runtime<Model>, Rc<Recorder>) {
+        let (mut rt, recorder) = picker();
+        rt.update(|m, _| m.tour = None);
+        settle(&mut rt);
+        (rt, recorder)
+    }
+
+    /// How another host's question ends while the user answers it.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Ending {
+        Withdrawn,
+        /// The connection fails too, which a message reports.
+        Failed,
+        /// A second question waits behind it, and is withdrawn as well.
+        Queued,
+    }
+
+    /// Types past the end of a dialog opened over a half-typed destination.
+    fn type_past_a_dialog(open: fn() -> (Runtime<Model>, Rc<Recorder>), ending: Ending) {
+        // What had focus when the dialog opened: the field, or a control
+        // Tab reached after it, which a space would press.
+        for tabs in 0..3 {
+            for redrawn in [true, false] {
+                let case = format!("{tabs} tabs, {ending:?}, redrawn {redrawn}");
+                let (mut rt, recorder) = open();
+                click(&mut rt, "destination");
+                type_text(&mut rt, "la");
+                for _ in 0..tabs {
+                    key(&mut rt, Key::Tab);
+                }
+                let written = arrive(&mut rt, "reyna", 1, PromptKind::Secret);
+                assert!(!prompt_is_inline(&rt.state), "{case}");
+                assert!(rt.has_secure_focus(), "{case}");
+                if ending == Ending::Queued {
+                    arrive(&mut rt, "reyna", 2, PromptKind::Secret);
+                }
+                type_text(&mut rt, "open ");
+                match ending {
+                    Ending::Failed => fail(&mut rt, "reyna"),
+                    _ => rt.update(|m, _| m.prompt_withdrawn("reyna", 1)),
+                }
+                if redrawn {
+                    settle(&mut rt);
+                }
+                for c in "tail end".chars() {
+                    rt.key(event(Key::Text(c.to_string())));
+                }
+                rt.key(event(Key::Enter));
+                settle(&mut rt);
+                if ending == Ending::Queued {
+                    withdraw(&mut rt, "reyna", 2);
+                }
+                type_text(&mut rt, " x y");
+                key(&mut rt, Key::Enter);
+
+                assert_eq!(rt.state.destination.text, "la", "{case}");
+                assert_eq!(rt.state.answer.text, "", "{case}");
+                assert_eq!(connections(&recorder), [""; 0], "{case}");
+                assert_eq!(*written.lock().unwrap(), "", "{case}");
+                assert_eq!(rt.state.page, Page::Connect, "{case}");
+
+                // The page keeps what the user typed, and works as soon as
+                // they return to it.
+                rt.update(|m, _| m.notes.clear());
+                settle(&mut rt);
+                click(&mut rt, "destination");
+                key(&mut rt, Key::End);
+                type_text(&mut rt, "b");
+                key(&mut rt, Key::Enter);
+                assert_eq!(connections(&recorder), ["connect lab"], "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn typing_for_a_withdrawn_dialog_never_reaches_the_tour() {
+        type_past_a_dialog(picker, Ending::Withdrawn);
+    }
+
+    #[test]
+    fn typing_for_a_failed_dialog_never_reaches_the_tour() {
+        type_past_a_dialog(picker, Ending::Failed);
+    }
+
+    #[test]
+    fn typing_for_a_queued_dialog_never_reaches_the_tour() {
+        type_past_a_dialog(picker, Ending::Queued);
+    }
+
+    #[test]
+    fn typing_for_a_withdrawn_dialog_never_reaches_the_connect_page() {
+        type_past_a_dialog(connect_page, Ending::Withdrawn);
+    }
+
+    #[test]
+    fn typing_for_a_failed_dialog_never_reaches_the_connect_page() {
+        type_past_a_dialog(connect_page, Ending::Failed);
+    }
+
+    #[test]
+    fn typing_for_a_queued_dialog_never_reaches_the_connect_page() {
+        type_past_a_dialog(connect_page, Ending::Queued);
+    }
+
+    #[test]
+    fn the_connect_button_still_works_after_a_withdrawn_dialog() {
+        for open in [picker as fn() -> _, connect_page] {
+            let (mut rt, recorder) = open();
+            click(&mut rt, "destination");
+            type_text(&mut rt, "work");
+            arrive(&mut rt, "reyna", 1, PromptKind::Confirm);
+            withdraw(&mut rt, "reyna", 1);
+            settle(&mut rt);
+            key(&mut rt, Key::Enter);
+            assert_eq!(connections(&recorder), [""; 0]);
+            click(&mut rt, "connect");
+            assert_eq!(connections(&recorder), ["connect work"]);
+        }
+    }
+
+    #[test]
+    fn typing_for_a_withdrawn_dialog_never_picks_or_connects_to_a_tour_host() {
+        // A space presses a focused host row, which would let Return connect.
+        let (mut rt, recorder) = picker();
+        click(&mut rt, "host-pi");
+        arrive(&mut rt, "reyna", 1, PromptKind::Secret);
+        type_text(&mut rt, "open");
+        withdraw(&mut rt, "reyna", 1);
+        type_text(&mut rt, " sesame");
+        key(&mut rt, Key::Enter);
+        assert_eq!(connections(&recorder), [""; 0]);
+        click(&mut rt, "host-pi");
+        key(&mut rt, Key::Enter);
+        assert_eq!(connections(&recorder), ["connect pi"]);
+    }
+
+    #[test]
+    fn a_dialog_the_user_ends_returns_to_the_destination_field() {
+        for open in [picker as fn() -> _, connect_page] {
+            for last in [Key::Enter, Key::Escape] {
+                let (mut rt, recorder) = open();
+                click(&mut rt, "destination");
+                type_text(&mut rt, "la");
+                arrive(&mut rt, "reyna", 1, PromptKind::Secret);
+                type_text(&mut rt, "hunter2");
+                key(&mut rt, last);
+                settle(&mut rt);
+                type_text(&mut rt, "b");
+                key(&mut rt, Key::Enter);
+                assert_eq!(connections(&recorder), ["connect lab"]);
+            }
+        }
     }
 
     #[test]
