@@ -3,6 +3,7 @@ package scripts_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -39,8 +40,8 @@ func TestReleaseWorkflowRequiresSignedMenuBarApp(t *testing.T) {
 	if !strings.Contains(requirement, "exit 1") {
 		t.Fatal("release workflow does not fail without the menu bar app signing secrets")
 	}
-	if strings.Index(workflow, "name: Require menu bar app signing credentials") > strings.Index(workflow, "run: make check") {
-		t.Fatal("release workflow checks signing secrets only after the slow checks")
+	if !strings.Contains(releaseJob(t, "validate"), "name: Require menu bar app signing credentials") {
+		t.Fatal("release workflow checks signing secrets only after the slow builds")
 	}
 	if !strings.Contains(workflow, "KAMUI_CODESIGN_IDENTITY: ${{ steps.keychain.outputs.identity }}") {
 		t.Fatal("release workflow does not sign the menu bar app with the imported Developer ID identity")
@@ -48,6 +49,56 @@ func TestReleaseWorkflowRequiresSignedMenuBarApp(t *testing.T) {
 	if !strings.Contains(workflow, "scripts/update-homebrew-tap.rb homebrew-tap") {
 		t.Fatal("release workflow does not write the tap with scripts/update-homebrew-tap.rb")
 	}
+}
+
+// Only the job that publishes can write to the repository, and it publishes the
+// Linux archives that the read-only jobs built, with their checksums.
+func TestReleaseWorkflowPublishesChecksummedLinuxAppArchives(t *testing.T) {
+	workflow := readRepositoryFile(t, ".github", "workflows", "release.yml")
+	linux, release := releaseJob(t, "linux-app"), releaseJob(t, "release")
+
+	if !strings.Contains(workflow, "\npermissions:\n  contents: read\n") ||
+		strings.Count(workflow, "contents: write") != 1 ||
+		!strings.Contains(release, "    permissions:\n      contents: write\n") {
+		t.Error("contents: write is not limited to the release job")
+	}
+	if strings.Contains(linux, "secrets.") {
+		t.Error("linux-app job can read release secrets")
+	}
+	for _, want := range []string{
+		"    needs: validate\n",
+		"- os: ubuntu-24.04\n            arch: amd64\n",
+		"- os: ubuntu-24.04-arm\n            arch: arm64\n",
+		"KAMUI_BUILD_COMMIT: ${{ needs.validate.outputs.commit }}",
+		"KAMUI_BUILD_DATE: ${{ needs.validate.outputs.build_date }}",
+		"path: dist/Kamui_${{ needs.validate.outputs.version }}_linux_${{ matrix.arch }}.tar.gz\n",
+		"if-no-files-found: error\n",
+	} {
+		if !strings.Contains(linux, want) {
+			t.Errorf("linux-app job lacks %q", want)
+		}
+	}
+	if !strings.Contains(release, "    needs: [validate, linux-app]\n") {
+		t.Error("release job does not wait for the Linux archives")
+	}
+	packaged := strings.Index(release, "run: make package")
+	added := strings.Index(release, `openssl dgst -sha256 -r "$archive") >> dist/checksums.txt`)
+	published := strings.Index(release, "gh release create")
+	if packaged < 0 || added < packaged || published < added {
+		t.Error("release job does not add the Linux archives' checksums between writing checksums.txt and publishing")
+	}
+}
+
+func releaseJob(t *testing.T, name string) string {
+	t.Helper()
+	_, body, found := strings.Cut(readRepositoryFile(t, ".github", "workflows", "release.yml"), "\n  "+name+":\n")
+	if !found {
+		t.Fatalf("release.yml has no %s job", name)
+	}
+	if end := regexp.MustCompile(`(?m)^  [a-z-]+:$`).FindStringIndex(body); end != nil {
+		body = body[:end[0]]
+	}
+	return body
 }
 
 func TestCaskTemplateMatchesMenuBarAppBundle(t *testing.T) {
@@ -116,8 +167,8 @@ func TestMenuBarAppBundlesCLIWithReleaseBuildIdentity(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"KAMUI_BUILD_COMMIT: ${{ steps.release.outputs.commit }}",
-		"KAMUI_BUILD_DATE: ${{ steps.release.outputs.build_date }}",
+		"KAMUI_BUILD_COMMIT: ${{ needs.validate.outputs.commit }}",
+		"KAMUI_BUILD_DATE: ${{ needs.validate.outputs.build_date }}",
 	} {
 		if !strings.Contains(appStep, want) {
 			t.Fatalf("release workflow's app build step lacks %q", want)

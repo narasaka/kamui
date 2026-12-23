@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kamui
+GenericName=SSH Port Mirroring
+Comment=Open a remote SSH host's local services on this computer
+Exec=kamui-app
+Icon=dev.narasaka.kamui
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=ssh;port;tunnel;localhost;remote;
+StartupWMClass=dev.narasaka.kamui

@@ -6,15 +6,20 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: macos-latest
+  # Fails a bad release before anything is built.
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+      build_date: ${{ steps.release.outputs.build_date }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,6 +75,52 @@ jobs:
             exit 1
           fi
 
+  # Each archive is built on its own architecture. The app needs at least its
+  # builder's glibc, so these images are pinned rather than ubuntu-latest.
+  linux-app:
+    needs: validate
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libwayland-dev libxkbcommon-dev
+      # rustup installs the toolchain in desktop/rust-toolchain.toml.
+      - name: Check desktop app
+        run: make check-linux-app
+      - name: Build desktop app archive
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          KAMUI_BUILD_COMMIT: ${{ needs.validate.outputs.commit }}
+          KAMUI_BUILD_DATE: ${{ needs.validate.outputs.build_date }}
+        run: make linux-app VERSION="$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-app-${{ matrix.arch }}
+          path: dist/Kamui_${{ needs.validate.outputs.version }}_linux_${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [validate, linux-app]
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -80,9 +131,9 @@ jobs:
 
       - name: Build release artifacts
         env:
-          KAMUI_BUILD_COMMIT: ${{ steps.release.outputs.commit }}
-          KAMUI_BUILD_DATE: ${{ steps.release.outputs.build_date }}
-        run: make package VERSION=${{ steps.release.outputs.version }}
+          KAMUI_BUILD_COMMIT: ${{ needs.validate.outputs.commit }}
+          KAMUI_BUILD_DATE: ${{ needs.validate.outputs.build_date }}
+        run: make package VERSION=${{ needs.validate.outputs.version }}
 
       # rustup installs the toolchain and targets in desktop/rust-toolchain.toml.
       - name: Check menu bar app
@@ -120,9 +171,9 @@ jobs:
 
       - name: Build, sign, and notarize menu bar app
         env:
-          VERSION: ${{ steps.release.outputs.version }}
-          KAMUI_BUILD_COMMIT: ${{ steps.release.outputs.commit }}
-          KAMUI_BUILD_DATE: ${{ steps.release.outputs.build_date }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          KAMUI_BUILD_COMMIT: ${{ needs.validate.outputs.commit }}
+          KAMUI_BUILD_DATE: ${{ needs.validate.outputs.build_date }}
           KAMUI_CODESIGN_IDENTITY: ${{ steps.keychain.outputs.identity }}
           APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
           KAMUI_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
@@ -140,6 +191,23 @@ jobs:
         env:
           KEYCHAIN: ${{ steps.keychain.outputs.path }}
         run: security delete-keychain "$KEYCHAIN"
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-app-*
+          path: ${{ runner.temp }}/linux-app
+
+      # Take only the two expected archives, and never unpack or run them here.
+      - name: Add Linux desktop app archives and checksums
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        shell: bash
+        run: |
+          for arch in amd64 arm64; do
+            archive="Kamui_${VERSION}_linux_${arch}.tar.gz"
+            mv "$RUNNER_TEMP/linux-app/linux-app-${arch}/${archive}" "dist/${archive}"
+            (cd dist && openssl dgst -sha256 -r "$archive") >> dist/checksums.txt
+          done
 
       - name: Publish GitHub release
         env:
@@ -164,9 +232,9 @@ jobs:
 
       - name: Update Homebrew formula and cask
         env:
-          VERSION: ${{ steps.release.outputs.version }}
-          KAMUI_BUILD_COMMIT: ${{ steps.release.outputs.commit }}
-          KAMUI_BUILD_DATE: ${{ steps.release.outputs.build_date }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          KAMUI_BUILD_COMMIT: ${{ needs.validate.outputs.commit }}
+          KAMUI_BUILD_DATE: ${{ needs.validate.outputs.build_date }}
         shell: bash
         run: |
           curl --fail --location --retry 5 --retry-all-errors \
@@ -179,7 +247,7 @@ jobs:
       - name: Publish Homebrew formula and cask
         working-directory: homebrew-tap
         env:
-          VERSION: ${{ steps.release.outputs.version }}
+          VERSION: ${{ needs.validate.outputs.version }}
         shell: bash
         run: |
           git add --all

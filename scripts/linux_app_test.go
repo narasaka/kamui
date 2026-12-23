@@ -1,0 +1,271 @@
+package scripts_test
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The files that the archive and an install put under a prefix.
+var linuxAppFiles = []string{
+	"bin/kamui",
+	"bin/kamui-app",
+	"share/applications/dev.narasaka.kamui.desktop",
+	"share/icons/hicolor/128x128/apps/dev.narasaka.kamui.png",
+	"share/icons/hicolor/16x16/apps/dev.narasaka.kamui.png",
+	"share/icons/hicolor/256x256/apps/dev.narasaka.kamui.png",
+	"share/icons/hicolor/32x32/apps/dev.narasaka.kamui.png",
+	"share/icons/hicolor/512x512/apps/dev.narasaka.kamui.png",
+	"share/icons/hicolor/64x64/apps/dev.narasaka.kamui.png",
+	"share/icons/hicolor/scalable/apps/dev.narasaka.kamui.svg",
+	"share/licenses/kamui/LICENSE",
+}
+
+func TestBuildLinuxAppArchiveUnpacksIntoAPrefix(t *testing.T) {
+	outputRoot := t.TempDir()
+	output, err := runBuildLinuxApp(t, []string{"KAMUI_OUTPUT_ROOT=" + outputRoot}, "1.2.3")
+	if err != nil {
+		t.Fatalf("build-linux-app.sh: %v: %s", err, output)
+	}
+
+	archive := filepath.Join(outputRoot, "Kamui_1.2.3_linux_"+runtime.GOARCH+".tar.gz")
+	file, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	compressed, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := tar.NewReader(compressed)
+	var names []string
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		// tar applies a directory entry's mode to a directory that already
+		// exists, such as the user's ~/.local/share.
+		if header.Typeflag != tar.TypeReg {
+			t.Errorf("%s has type %q; the archive must hold only regular files", header.Name, header.Typeflag)
+		}
+		want := int64(0o644)
+		if strings.HasPrefix(header.Name, "bin/") {
+			want = 0o755
+		}
+		if header.Mode != want || header.Uid != 0 || header.Gid != 0 {
+			t.Errorf("%s has mode %o and owner %d:%d, want %o and 0:0", header.Name, header.Mode, header.Uid, header.Gid, want)
+		}
+		names = append(names, header.Name)
+	}
+	if !slices.Equal(names, linuxAppFiles) {
+		t.Errorf("archive holds %q, want %q", names, linuxAppFiles)
+	}
+
+	prefix := t.TempDir()
+	if output, err := exec.Command("tar", "-xzf", archive, "-C", prefix).CombinedOutput(); err != nil {
+		t.Fatalf("unpack archive: %v: %s", err, output)
+	}
+	checkLinuxAppVersions(t, prefix)
+}
+
+func TestInstallLinuxAppReplacesAnOlderInstall(t *testing.T) {
+	home := t.TempDir()
+	prefix := filepath.Join(home, ".local")
+	if err := os.MkdirAll(filepath.Join(prefix, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(prefix, "share"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(prefix, "bin", "kamui"), "older build")
+
+	// zsh leaves the tilde in `make install-linux-app PREFIX=~/.local`.
+	output, err := runBuildLinuxApp(t, []string{"HOME=" + home}, "1.2.3", "--install", "~/.local/")
+	if err != nil {
+		t.Fatalf("build-linux-app.sh --install: %v: %s", err, output)
+	}
+	var installed []string
+	if err := filepath.WalkDir(prefix, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			name, _ := filepath.Rel(prefix, path)
+			installed = append(installed, name)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(installed)
+	if !slices.Equal(installed, linuxAppFiles) {
+		t.Errorf("install wrote %q, want %q", installed, linuxAppFiles)
+	}
+	if info, err := os.Stat(filepath.Join(prefix, "share")); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("install changed the permissions of an existing folder: %v, %v", info.Mode(), err)
+	}
+	if !strings.Contains(string(output), "put "+prefix+"/bin first on PATH") {
+		t.Errorf("install did not say that its bin folder is not on PATH:\n%s", output)
+	}
+	checkLinuxAppVersions(t, prefix)
+
+	output, err = runBuildLinuxApp(t, []string{"PATH=" + filepath.Join(prefix, "bin") + ":" + os.Getenv("PATH")}, "1.2.3", "--install", prefix)
+	if err != nil {
+		t.Fatalf("reinstall: %v: %s", err, output)
+	}
+	if strings.Contains(string(output), "note:") {
+		t.Errorf("install warned about PATH although it finds the installed kamui:\n%s", output)
+	}
+}
+
+func TestBuildLinuxAppRejectsBadArguments(t *testing.T) {
+	for _, arguments := range [][]string{
+		{},
+		{"v1.2.3"},
+		{"1.2"},
+		{"1.2.3", "--install"},
+		{"1.2.3", "--install", ""},
+		{"1.2.3", "--install", "relative"},
+		{"1.2.3", "--prefix", "/tmp"},
+	} {
+		if output, err := runBuildLinuxApp(t, nil, arguments...); err == nil {
+			t.Errorf("build-linux-app.sh accepted %q: %s", arguments, output)
+		}
+	}
+}
+
+// The desktop finds the window's name and icon by its application ID.
+func TestLinuxDesktopEntryMatchesInstalledFiles(t *testing.T) {
+	const appID = "dev.narasaka.kamui"
+	entry := readRepositoryFile(t, "packaging", "linux", appID+".desktop")
+	for _, want := range []string{"\nExec=kamui-app\n", "\nIcon=" + appID + "\n", "\nStartupWMClass=" + appID + "\n"} {
+		if !strings.Contains(entry, want) {
+			t.Errorf("desktop entry lacks %q", strings.TrimSpace(want))
+		}
+	}
+	if _, err := exec.LookPath("desktop-file-validate"); err != nil {
+		t.Skip("desktop-file-validate is not installed")
+	}
+	path := filepath.Join(filepath.Dir(mustGetwd(t)), "packaging", "linux", appID+".desktop")
+	if output, err := exec.Command("desktop-file-validate", path).CombinedOutput(); err != nil || len(output) > 0 {
+		t.Errorf("desktop-file-validate: %v: %s", err, output)
+	}
+}
+
+// The AUR reads .SRCINFO, not PKGBUILD.
+func TestArchRecipeMatchesItsSourceInfo(t *testing.T) {
+	if _, err := exec.LookPath("makepkg"); err != nil {
+		t.Skip("makepkg is not installed")
+	}
+	recipe := t.TempDir()
+	writeFile(t, filepath.Join(recipe, "PKGBUILD"), readRepositoryFile(t, "packaging", "arch", "PKGBUILD"))
+	command := exec.Command("makepkg", "--printsrcinfo")
+	command.Dir = recipe
+	output, err := command.Output()
+	if err != nil {
+		t.Fatalf("makepkg --printsrcinfo: %v", err)
+	}
+	if string(output) != readRepositoryFile(t, "packaging", "arch", ".SRCINFO") {
+		t.Errorf("packaging/arch/.SRCINFO is stale; run `makepkg --printsrcinfo > .SRCINFO` there. It should be:\n%s", output)
+	}
+}
+
+// Runs the script with a stand-in for cargo: the real app takes minutes to
+// build, which CI's linux-app job does.
+func runBuildLinuxApp(t *testing.T, environment []string, arguments ...string) ([]byte, error) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("the Linux app builds only on Linux")
+	}
+	// Copy the script's inputs, so the stand-in's output stays out of the
+	// repository's desktop/target.
+	repositoryRoot := filepath.Dir(mustGetwd(t))
+	source := filepath.Join(t.TempDir(), "kamui")
+	for _, directory := range []string{"cmd", "internal", "packaging", filepath.Join("assets", "brand")} {
+		if err := os.CopyFS(filepath.Join(source, directory), os.DirFS(filepath.Join(repositoryRoot, directory))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, directory := range []string{"desktop", "scripts", "tools"} {
+		if err := os.Mkdir(filepath.Join(source, directory), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"go.mod", "go.sum", "LICENSE"} {
+		writeFile(t, filepath.Join(source, name), readRepositoryFile(t, name))
+	}
+	script := filepath.Join(source, "scripts", "build-linux-app.sh")
+	writeExecutable(t, script, readRepositoryFile(t, "scripts", "build-linux-app.sh"))
+	writeExecutable(t, filepath.Join(source, "tools", "cargo"), `#!/bin/sh
+set -eu
+[ "$(basename "$PWD")" = desktop ]
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --target) target="$2" ;;
+    --target-dir) directory="$2" ;;
+  esac
+  shift
+done
+mkdir -p "$directory/$target/release"
+printf '#!/bin/sh\necho "kamui-app %s"\n' "$KAMUI_APP_VERSION" > "$directory/$target/release/kamui-app"
+`)
+
+	// Keep Go's caches where they are when a test changes HOME.
+	caches, err := exec.Command("go", "env", "GOMODCACHE", "GOCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	moduleCache, buildCache, _ := strings.Cut(strings.TrimSpace(string(caches)), "\n")
+
+	command := exec.Command(script, arguments...)
+	command.Dir = source
+	command.Env = append(os.Environ(),
+		"GOMODCACHE="+moduleCache,
+		"GOCACHE="+buildCache,
+		"KAMUI_BUILD_COMMIT="+tapTestCommit,
+		"KAMUI_BUILD_DATE="+tapTestBuildDate,
+		"SOURCE_DATE_EPOCH=1700000000",
+	)
+	command.Env = append(command.Env, environment...)
+	path := os.Getenv("PATH")
+	for _, variable := range environment {
+		if value, found := strings.CutPrefix(variable, "PATH="); found {
+			path = value
+		}
+	}
+	command.Env = append(command.Env, "PATH="+filepath.Join(source, "tools")+":"+path)
+	return command.CombinedOutput()
+}
+
+func checkLinuxAppVersions(t *testing.T, prefix string) {
+	t.Helper()
+	app, err := exec.Command(filepath.Join(prefix, "bin", "kamui-app")).CombinedOutput()
+	if err != nil || string(app) != "kamui-app 1.2.3\n" {
+		t.Errorf("kamui-app was built as %q (err %v), want version 1.2.3", app, err)
+	}
+	cli, err := exec.Command(filepath.Join(prefix, "bin", "kamui"), "--version").CombinedOutput()
+	if err != nil || string(cli) != "v1.2.3\n" {
+		t.Errorf("kamui --version printed %q (err %v), want v1.2.3", cli, err)
+	}
+	if !strings.Contains(readFile(t, filepath.Join(prefix, "bin", "kamui")), tapTestCommit) {
+		t.Errorf("kamui was built without commit %s, so its controller identity differs from the release's CLI", tapTestCommit)
+	}
+}
+
+func writeExecutable(t *testing.T, path, contents string) {
+	t.Helper()
+	writeFile(t, path, contents)
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}

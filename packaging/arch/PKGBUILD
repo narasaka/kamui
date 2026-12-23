@@ -1,0 +1,61 @@
+# Maintainer: Nathanael Tehilla Gunawan <me@narasaka.dev>
+#
+# Builds the desktop app and the kamui CLI from the main branch. Run
+# `makepkg -si` in this folder to install both with pacman.
+pkgname=kamui-git
+pkgver=0.1.1.r1.gaf23886
+pkgrel=1
+pkgdesc="Mirror a remote SSH host's local services on this computer, with a desktop app and a CLI"
+arch=(x86_64 aarch64)
+url="https://github.com/narasaka/kamui"
+license=(MIT)
+# The app loads its window-system and Vulkan libraries at run time.
+depends=(
+  gcc-libs
+  glibc
+  hicolor-icon-theme
+  libx11
+  libxcb
+  libxcursor
+  libxi
+  libxkbcommon
+  libxkbcommon-x11
+  openssh
+  vulkan-driver
+  vulkan-icd-loader
+  wayland
+  xdg-utils
+)
+makedepends=(cargo git go)
+optdepends=('xdg-desktop-portal: choose files in the app')
+provides=(kamui)
+conflicts=(kamui)
+# LTO flags break the C code that some crates compile.
+options=(!debug !lto)
+source=("kamui::git+${url}.git")
+sha256sums=(SKIP)
+
+pkgver() {
+  cd kamui
+  git describe --long --tags --match 'v*' --abbrev=7 | sed 's/^v//; s/-\([0-9]*\)-g/.r\1.g/'
+}
+
+prepare() {
+  cd kamui
+  go mod download
+  cd desktop
+  RUSTUP_TOOLCHAIN=stable cargo fetch --locked --target "${CARCH}-unknown-linux-gnu"
+}
+
+build() {
+  cd kamui
+  # 0.0.0 marks a development build, which leaves updates to pacman.
+  RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true GOFLAGS="-mod=readonly -modcacherw" \
+    scripts/build-linux-app.sh 0.0.0 --install "${srcdir}/files"
+}
+
+package() {
+  install -d "${pkgdir}/usr"
+  cp -r --no-preserve=ownership files/. "${pkgdir}/usr"
+  mv "${pkgdir}/usr/share/licenses/kamui" "${pkgdir}/usr/share/licenses/${pkgname}"
+}

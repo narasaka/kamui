@@ -1,7 +1,11 @@
 GOLANGCI_LINT_VERSION := $(shell tr -d '\n' < .golangci-lint-version)
 GOLANGCI_LINT := $(CURDIR)/bin/golangci-lint
 
-.PHONY: build check check-format check-lint check-macos-app install-golangci-lint macos-app package
+# Where install-linux-app puts bin/ and share/. Set it on the command line; an
+# inherited PREFIX environment variable is ignored.
+PREFIX = $(HOME)/.local
+
+.PHONY: build check check-format check-lint check-linux-app check-macos-app install-golangci-lint install-linux-app linux-app macos-app package
 
 build:
 	go build -trimpath -o bin/kamui ./cmd/kamui
@@ -23,10 +27,17 @@ check-lint: install-golangci-lint
 	GOOS=linux $(GOLANGCI_LINT) run ./...
 
 # desktop/rust-toolchain.toml selects Rune's Rust toolchain under rustup.
-check-macos-app:
+# Both names run the same checks, on whichever system you are.
+check-linux-app check-macos-app:
 	cd desktop && cargo fmt --check
 	cd desktop && cargo clippy --locked --all-targets -- -D warnings
 	cd desktop && cargo test --locked
+
+linux-app:
+	scripts/build-linux-app.sh "$(or $(VERSION),0.0.0)"
+
+install-linux-app:
+	scripts/build-linux-app.sh "$(or $(VERSION),0.0.0)" --install "$(PREFIX)"
 
 macos-app:
 	scripts/build-macos-app.sh "$(or $(VERSION),0.0.0)"
