@@ -130,7 +130,11 @@ replaces the old background controller, which ends its other sessions.
 ## Troubleshooting
 
 - **Kamui isn't in the application launcher, or doesn't start from it.** Run
-  `~/.local/bin/kamui-app`, then [check your `PATH`](install.md#check-your-path).
+  the app by its full path: `/usr/bin/kamui-app` for the Arch package,
+  `~/.local/bin/kamui-app` for a source install or a release archive, or
+  `bin/kamui-app` inside the `PREFIX` you chose. If that works and the path
+  isn't in `/usr/bin`, add its `bin` directory to your desktop session's `PATH`;
+  see [check your `PATH`](install.md#check-your-path).
 - **The app doesn't find `kamui`, or uses the wrong one.** Settings shows the
   one it runs. Press **Find automatically** if you chose one before, then
   [check your `PATH`](install.md#check-your-path).

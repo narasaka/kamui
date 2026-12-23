@@ -119,7 +119,7 @@ makepkg -si
 installs it and any missing dependencies with pacman. If pacman asks you to
 choose:
 
-- for `cargo`, either `rust` or `rustup` works;
+- for `cargo`, pick `rust`, unless you already use rustup;
 - for `vulkan-driver`, pick the one for your GPU, such as `vulkan-radeon`,
   `vulkan-intel`, or `nvidia-utils`.
 
@@ -215,7 +215,8 @@ need `curl` and GNU coreutils.
 
 Set `version` to the release, without the `v`, and `arch` to `amd64` or
 `arm64`. This downloads the archive into a temporary folder, checks it against
-the release's checksums, and unpacks it into `~/.local` only if it matches:
+the release's checksums, and unpacks it into `~/.local` only if it matches. Run
+it in Bash or Zsh:
 
 ```sh
 (
@@ -230,7 +231,8 @@ the release's checksums, and unpacks it into `~/.local` only if it matches:
     curl -fLO "$base/linux-app-checksums.txt" &&
     sha256sum --check --ignore-missing linux-app-checksums.txt &&
     mkdir -p ~/.local &&
-    tar -xzf "$file" -C ~/.local
+    tar -xzf "$file" -C ~/.local &&
+    touch ~/.local/share/icons/hicolor
 )
 ```
 
@@ -262,9 +264,15 @@ Your application launcher uses your desktop session's `PATH`, which can differ
 from your login shell's even after you log back in. If **Kamui** isn't in the
 launcher or doesn't start from it, run the app by its full path:
 
-```sh
-~/.local/bin/kamui-app
-```
+- the Arch package: `/usr/bin/kamui-app`;
+- a source install or a release archive: `~/.local/bin/kamui-app`;
+- a source install with your own `PREFIX`: `bin/kamui-app` inside it, such as
+  `~/apps/kamui/bin/kamui-app`.
+
+`/usr/bin` is normally on every `PATH`. To fix the launcher for either of the
+others, add that `bin` directory to your desktop session's `PATH`, and with your
+own `PREFIX`, its `share` to `XDG_DATA_DIRS`. Then log out and back in. Where to
+set them depends on your desktop.
 
 ### Replacing another install
 
@@ -290,7 +298,7 @@ The app doesn't update itself. Update it the way you installed it, then
 connection replaces the old background controller, so start any other sessions
 again.
 
-For the Arch package, build from a new temporary clone:
+For the Arch package, build from a new temporary clone, in Bash or Zsh:
 
 ```sh
 (
@@ -326,7 +334,7 @@ For the Arch package:
 sudo pacman -Rs kamui-git
 ```
 
-For a source install or a release archive in `~/.local`:
+For a source install or a release archive in `~/.local`, in Bash or Zsh:
 
 ```sh
 rm -f ~/.local/bin/kamui ~/.local/bin/kamui-app
@@ -363,7 +371,8 @@ Or with a binary from the
 the release, without the `v`, and `arch` to `amd64` or `arm64`. This downloads
 the binary into a temporary folder and installs it only if it matches the
 release's checksums. It needs `curl` and GNU coreutils, which Alpine doesn't
-include; add them there with `apk add curl coreutils`:
+include; add them there with `apk add curl coreutils`. Run it in Bash or Zsh, or
+in Alpine's own shell:
 
 ```sh
 (

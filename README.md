@@ -68,10 +68,22 @@ as plain `ssh` does.
 
 ### macOS
 
+For the menu bar app and the CLI:
+
 ```sh
-brew install narasaka/tap/kamui      # menu bar app + CLI
-brew install narasaka/tap/kamui-cli  # or the CLI only
-go install github.com/narasaka/kamui/cmd/kamui@latest  # or the CLI with Go
+brew install narasaka/tap/kamui
+```
+
+For the CLI only, use Homebrew:
+
+```sh
+brew install narasaka/tap/kamui-cli
+```
+
+or Go:
+
+```sh
+go install github.com/narasaka/kamui/cmd/kamui@latest
 ```
 
 ### Linux
@@ -98,10 +110,15 @@ make install-linux-app
 Releases that include the Linux app also have
 [an archive](docs/install.md#from-a-release-archive) to unpack instead.
 
-For the CLI only, pick one:
+For the CLI only, use Homebrew:
 
 ```sh
 brew install narasaka/tap/kamui-cli
+```
+
+or Go:
+
+```sh
 go install github.com/narasaka/kamui/cmd/kamui@latest
 ```
 
