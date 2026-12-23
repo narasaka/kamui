@@ -42,8 +42,8 @@ The successful primary command ends with the exact `kamui stop SSH_DESTINATION`
 command needed to disconnect the session.
 OpenSSH passphrase, host-key, and other prompts appear in the terminal that
 ran the command, even when the background controller was started elsewhere,
-such as by the menu bar app or another terminal. Prompts for a connection the
-menu bar app starts appear in the app. The controller runs OpenSSH
+such as by the desktop app or another terminal. Prompts for a connection the
+app starts appear in the app. The controller runs OpenSSH
 with `SSH_ASKPASS` set to the `kamui` executable and relays each prompt to the
 requesting command, which reads the answer from its terminal. Answers,
 including `yes` for a new host key, are read without echo and are never
@@ -71,7 +71,7 @@ flag in a terminal to answer the prompt. `kamui mirror` accepts the same flags
 as the primary command.
 
 `kamui mirror --json-prompts SSH_DESTINATION` lets a program without a
-terminal, such as the macOS menu bar app, answer OpenSSH's prompts. Instead of
+terminal, such as the macOS or Linux app, answer OpenSSH's prompts. Instead of
 the terminal, the command writes each prompt to stdout as one JSON line and
 reads answers from stdin, one JSON line each:
 
@@ -90,8 +90,8 @@ to it is ignored. A line break ends an answer. Closing stdin, or writing a line
 that isn't a reply, abandons the connection. Stdout carries only these lines;
 the mirror summary, diagnostics, and warnings go to stderr. A controller that
 the command starts doesn't inherit its stdin or stdout, so both close when the
-command exits. The flag can't be combined with `--non-interactive`. The menu
-bar app uses the explicit `mirror` command, which keeps a destination named
+command exits. The flag can't be combined with `--non-interactive`. The
+desktop app uses the explicit `mirror` command, which keeps a destination named
 like a subcommand, such as `status`, a destination.
 
 The controller relays OpenSSH diagnostics from the initial tunnel connection
@@ -230,7 +230,7 @@ browser discovery, proxy availability, or controller communication.
 reports no sessions, `stop --all` succeeds, and `stop SSH_DESTINATION` reports
 that no session exists. `status` and `stop SSH_DESTINATION` also never replace a
 running controller from a different build. They fail and say so, so that
-polling or stopping one session, such as from the menu bar app, cannot end
+polling or stopping one session, such as from the desktop app, cannot end
 every session after an upgrade or when two `kamui` installations exist.
 `stop --all` and the other controller-backed commands replace it as described
 below.

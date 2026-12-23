@@ -11,7 +11,7 @@ export const DOCS = [
   {
     slug: "install",
     label: "Install",
-    description: "Installing, upgrading, and uninstalling the CLI and the menu bar app.",
+    description: "Installing, upgrading, and uninstalling the app and the CLI on macOS and Linux.",
   },
   {
     slug: "cli",
@@ -27,5 +27,10 @@ export const DOCS = [
     slug: "menu-bar-app",
     label: "Menu bar app",
     description: "Sessions and ports from the macOS menu bar.",
+  },
+  {
+    slug: "linux-app",
+    label: "Linux app",
+    description: "Sessions and ports in a window on Linux, with a tray icon where there is a tray.",
   },
 ] as const;

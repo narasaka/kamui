@@ -10,6 +10,10 @@ const docs = {
   cli: await docHref("cli"),
   install: await docHref("install"),
   menuBarApp: await docHref("menu-bar-app"),
+  linuxApp: await docHref("linux-app"),
+  linuxPrerequisites: await docHref("install", "prerequisites"),
+  linuxArchive: await docHref("install", "from-a-release-archive"),
+  linuxCli: await docHref("install", "linux-cli-only"),
   browser: await docHref("how-it-works", "the-dedicated-browser"),
 };
 
@@ -31,7 +35,7 @@ const heading = "font-medium text-[var(--text-primary)]";
     </p>
 
     <div class="code-block mt-6">
-      <pre class="pr-10"><span class="c"># macOS: menu bar app + CLI. Linux: narasaka/tap/kamui-cli</span>
+      <pre class="pr-10"><span class="c"># macOS: menu bar app + CLI</span>
 <span class="p">$ </span><span id="install-cmd">brew install narasaka/tap/kamui</span></pre>
       <button
         id="copy-install"
@@ -43,6 +47,10 @@ const heading = "font-medium text-[var(--text-primary)]";
         <Icon name="check" class="h-3 w-3 hidden group-data-[copied]:block" />
       </button>
     </div>
+    <p class="mt-3 text-[var(--text-muted)]">
+      On Linux, install <a class={link} href="#install-linux">the app and CLI<Icon name="arrow-down" class="h-2.5 w-2.5" /></a>
+      or <a class={link} href="#install-linux-cli">just the CLI<Icon name="arrow-down" class="h-2.5 w-2.5" /></a>.
+    </p>
 
     <div class="mt-6">
       <MirrorDemo />
@@ -146,27 +154,79 @@ To disconnect, run: kamui stop foo</pre>
 
   <section class={section}>
     <h2 class={heading}>Install</h2>
-    <div class="code-block mt-6">
-      <pre><span class="c"># macOS: menu bar app + CLI</span>
-<span class="p">$ </span>brew install narasaka/tap/kamui
-<span class="c"># CLI only, macOS or Linux</span>
-<span class="p">$ </span>brew install narasaka/tap/kamui-cli
-<span class="c"># from source</span>
+
+    <h3 id="install-macos" class={`mt-6 scroll-mt-16 ${heading}`}>macOS</h3>
+    <div class="code-block mt-3">
+      <pre><span class="c"># menu bar app + CLI</span>
+<span class="p">$ </span>brew install narasaka/tap/kamui</pre>
+    </div>
+    <div class="code-block mt-3">
+      <pre><span class="c"># or the CLI only</span>
+<span class="p">$ </span>brew install narasaka/tap/kamui-cli</pre>
+    </div>
+    <div class="code-block mt-3">
+      <pre><span class="c"># or the CLI only, with Go</span>
+<span class="p">$ </span>go install github.com/narasaka/kamui/cmd/kamui@latest</pre>
+    </div>
+
+    <h3 id="install-linux" class={`mt-10 scroll-mt-16 ${heading}`}>Linux: app and CLI</h3>
+    <div class="code-block mt-3">
+      <pre><span class="c"># Arch or Omarchy: build a pacman package</span>
+<span class="p">$ </span>sudo pacman -S --needed base-devel git
+<span class="p">$ </span>git clone https://github.com/narasaka/kamui
+<span class="p">$ </span>cd kamui/packaging/arch
+<span class="p">$ </span>makepkg -si</pre>
+    </div>
+    <p class="mt-3 text-[var(--text-muted)]">
+      <code>makepkg</code> gets everything else from pacman.
+    </p>
+    <p class="mt-6 text-[var(--text-muted)]">
+      On other glibc-based distributions, on AMD64 or ARM64, first install Go, Rust, and a few
+      <a class={link} href={docs.linuxPrerequisites}>system libraries<Icon name="arrow-right" class="h-2.5 w-2.5" /></a>.
+    </p>
+    <div class="code-block mt-3">
+      <pre><span class="c"># other distros: build into ~/.local</span>
+<span class="p">$ </span>git clone https://github.com/narasaka/kamui
+<span class="p">$ </span>cd kamui
+<span class="p">$ </span>make install-linux-app</pre>
+    </div>
+    <p class="mt-3 text-[var(--text-muted)]">
+      Releases that include the Linux app also have
+      <a class={link} href={docs.linuxArchive}>an archive to unpack<Icon name="arrow-right" class="h-2.5 w-2.5" /></a>.
+    </p>
+
+    <h3 id="install-linux-cli" class={`mt-10 scroll-mt-16 ${heading}`}>Linux: CLI only</h3>
+    <div class="code-block mt-3">
+      <pre><span class="c"># Homebrew</span>
+<span class="p">$ </span>brew install narasaka/tap/kamui-cli</pre>
+    </div>
+    <div class="code-block mt-3">
+      <pre><span class="c"># or Go</span>
 <span class="p">$ </span>go install github.com/narasaka/kamui/cmd/kamui@latest</pre>
     </div>
     <p class="mt-3 text-[var(--text-muted)]">
+      Or download a binary from the latest release.
+      <a class={link} href={docs.linuxCli}>How<Icon name="arrow-right" class="h-2.5 w-2.5" /></a>
+    </p>
+
+    <h3 class={`mt-10 ${heading}`}>Requirements</h3>
+    <p class="mt-3 text-[var(--text-muted)]">
       Runs on macOS and Linux, on either end. You need OpenSSH locally. The remote needs an SSH server with TCP forwarding
       and one of <code>ss</code>, <code>lsof</code>, or <code>netstat</code>.
-      <a class={link} href={docs.install}>More<Icon name="arrow-right" class="h-2.5 w-2.5" /></a>
+      <a class={link} href={docs.install}>Updating, uninstalling, and more<Icon name="arrow-right" class="h-2.5 w-2.5" /></a>
     </p>
   </section>
 
   <section class={section}>
-    <h2 class={heading}>Menu bar app</h2>
+    <h2 class={heading}>The app</h2>
     <p class="mt-6 text-[var(--text-secondary)]">
       On macOS 13 or later, the menu bar app lists your sessions and their ports, opens a port in your browser with one
       click, and connects to hosts from your SSH config. It drives the <code>kamui</code> CLI, so sessions keep running if
       you quit it. <a class={link} href={docs.menuBarApp}>More<Icon name="arrow-right" class="h-2.5 w-2.5" /></a>
+    </p>
+    <p class="mt-3 text-[var(--text-secondary)]">
+      On Linux, the app does the same from a window, with a tray icon on desktops that have a system tray.
+      <a class={link} href={docs.linuxApp}>More<Icon name="arrow-right" class="h-2.5 w-2.5" /></a>
     </p>
   </section>
 

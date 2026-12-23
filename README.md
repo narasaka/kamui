@@ -66,15 +66,70 @@ as plain `ssh` does.
 
 ## Install
 
+### macOS
+
+For the menu bar app and the CLI:
+
 ```sh
-brew install narasaka/tap/kamui      # macOS: menu bar app + CLI
-brew install narasaka/tap/kamui-cli  # CLI only, macOS or Linux
+brew install narasaka/tap/kamui
+```
+
+For the CLI only, use Homebrew:
+
+```sh
+brew install narasaka/tap/kamui-cli
+```
+
+or Go:
+
+```sh
 go install github.com/narasaka/kamui/cmd/kamui@latest
 ```
 
-Kamui runs on macOS and Linux, on either end. You need OpenSSH locally. The remote machine needs an SSH server with TCP
-forwarding and one of `ss`, `lsof`, or `netstat`. See
-[installing and upgrading](docs/install.md) for details.
+### Linux
+
+For the app and the CLI on Arch Linux or Omarchy, build and install a package:
+
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/narasaka/kamui
+cd kamui/packaging/arch
+makepkg -si
+```
+
+On other glibc-based distributions, on AMD64 or ARM64, install the
+[prerequisites](docs/install.md#prerequisites), including Go and Rust, and build
+into `~/.local`:
+
+```sh
+git clone https://github.com/narasaka/kamui
+cd kamui
+make install-linux-app
+```
+
+Releases that include the Linux app also have
+[an archive](docs/install.md#from-a-release-archive) to unpack instead.
+
+For the CLI only, use Homebrew:
+
+```sh
+brew install narasaka/tap/kamui-cli
+```
+
+or Go:
+
+```sh
+go install github.com/narasaka/kamui/cmd/kamui@latest
+```
+
+Releases also have [CLI binaries](docs/install.md#linux-cli-only).
+
+### Requirements
+
+Kamui runs on macOS and Linux, on either end. You need OpenSSH locally. The
+remote machine needs an SSH server with TCP forwarding and one of `ss`, `lsof`,
+or `netstat`. See [installing and upgrading](docs/install.md) for updates,
+uninstalling, and details.
 
 ## Usage
 
@@ -102,6 +157,13 @@ carries its own `kamui`, so you never need a terminal. The app and the CLI share
 the same sessions: start one in either and stop it from the other. See
 [the menu bar app](docs/menu-bar-app.md).
 
+## Linux app
+
+On Linux, the same sessions, ports, SSH prompts, and settings are in an
+ordinary window, plus a tray icon on desktops with a system tray. Open
+**Kamui** from your application launcher, or run `kamui-app`. It shares
+sessions with the CLI too. See [the Linux app](docs/linux-app.md).
+
 ## Dedicated browser
 
 `kamui browser foo` opens an isolated browser profile whose `localhost` points
@@ -113,7 +175,7 @@ caveats.
 
 - `kamui doctor foo` checks the usual suspects.
 - If status says authentication is required, run `kamui foo` in a terminal, or
-  choose Reconnect in the menu bar app, and answer the prompt.
+  choose Reconnect in the app, and answer the prompt.
 - `kamui logs -f` streams OpenSSH's diagnostics.
 - A port that's already taken on your laptop stays with whoever has it.
   `kamui status` lists it as a conflict.
@@ -127,7 +189,8 @@ caveats.
 - [CLI reference](docs/cli.md)
 - [Configuration](docs/configuration.md)
 - [Install, upgrade, and release](docs/install.md)
-- [Menu bar app](docs/menu-bar-app.md)
+- [Menu bar app](docs/menu-bar-app.md) (macOS)
+- [Linux app](docs/linux-app.md)
 - [Design decisions](docs/decisions/)
 
 ## Developing
@@ -136,6 +199,8 @@ caveats.
 make check             # gofmt, golangci-lint, go vet, go test -race
 make check-macos-app   # Rust format, lint, and tests for the menu bar app
 make macos-app         # build dist/Kamui.app
+make install-linux-app # build and install the Linux app and CLI into ~/.local
+make linux-app VERSION=0.0.1  # build the Linux app's release archive in dist/
 ```
 
 `site/` is the Astro site for [kamui.narasaka.dev](https://kamui.narasaka.dev).
