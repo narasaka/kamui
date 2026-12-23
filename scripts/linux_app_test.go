@@ -80,6 +80,7 @@ func TestBuildLinuxAppArchiveUnpacksIntoAPrefix(t *testing.T) {
 		t.Fatalf("unpack archive: %v: %s", err, output)
 	}
 	checkLinuxAppVersions(t, prefix)
+	checkLinuxAppLauncher(t, prefix)
 }
 
 func TestInstallLinuxAppReplacesAnOlderInstall(t *testing.T) {
@@ -129,6 +130,35 @@ func TestInstallLinuxAppReplacesAnOlderInstall(t *testing.T) {
 	}
 }
 
+func TestInstallLinuxAppLauncherNamesItsOwnApp(t *testing.T) {
+	root := t.TempDir()
+	output, err := runBuildLinuxApp(t, nil, "1.2.3", "--install", root+"/a b;&'é=$HOME`id`\"\\s")
+	if err != nil {
+		t.Fatalf("build-linux-app.sh --install: %v: %s", err, output)
+	}
+	prefix := filepath.Join(root, "a b;&'é=$HOME`id`\"\\s")
+	entry := readFile(t, linuxDesktopEntry(prefix))
+	want := "\nExec=\"" + root + `/a b;&'é=\\$HOME\\` + "`id\\\\`" + `\\"\\\\s/bin/kamui-app"` + "\n"
+	if !strings.Contains(entry, want) || strings.Count(entry, "Exec=") != 1 {
+		t.Errorf("installed desktop entry lacks the one line %q:\n%s", strings.TrimSpace(want), entry)
+	}
+	validateDesktopEntry(t, linuxDesktopEntry(prefix))
+	checkLinuxAppLauncher(t, prefix)
+}
+
+func TestInstallLinuxAppRejectsPrefixesThatDesktopsCannotStart(t *testing.T) {
+	for _, name := range []string{"100%", "a\nb", "trailing\n", "a\x01b", "a\xffb"} {
+		root := t.TempDir()
+		output, err := runBuildLinuxApp(t, nil, "1.2.3", "--install", filepath.Join(root, name))
+		if err == nil || !strings.Contains(string(output), "desktops cannot start an app from a PREFIX") {
+			t.Errorf("install under %q: err %v, output %q", name, err, output)
+		}
+		if entries, err := os.ReadDir(root); err != nil || len(entries) > 0 {
+			t.Errorf("rejected install under %q left %v (err %v)", name, entries, err)
+		}
+	}
+}
+
 func TestBuildLinuxAppRejectsBadArguments(t *testing.T) {
 	for _, arguments := range [][]string{
 		{},
@@ -149,7 +179,7 @@ func TestBuildLinuxAppRejectsBadArguments(t *testing.T) {
 func TestLinuxDesktopEntryMatchesInstalledFiles(t *testing.T) {
 	const appID = "dev.narasaka.kamui"
 	entry := readRepositoryFile(t, "packaging", "linux", appID+".desktop")
-	for _, want := range []string{"\nExec=kamui-app\n", "\nIcon=" + appID + "\n", "\nStartupWMClass=" + appID + "\n"} {
+	for _, want := range []string{"\nIcon=" + appID + "\n", "\nStartupWMClass=" + appID + "\n"} {
 		if !strings.Contains(entry, want) {
 			t.Errorf("desktop entry lacks %q", strings.TrimSpace(want))
 		}
@@ -159,13 +189,7 @@ func TestLinuxDesktopEntryMatchesInstalledFiles(t *testing.T) {
 	if strings.Contains(entry, "\nStartupNotify=true\n") {
 		t.Error("desktop entry promises startup notification, which reopening an X11 window does not complete")
 	}
-	if _, err := exec.LookPath("desktop-file-validate"); err != nil {
-		t.Skip("desktop-file-validate is not installed")
-	}
-	path := filepath.Join(filepath.Dir(mustGetwd(t)), "packaging", "linux", appID+".desktop")
-	if output, err := exec.Command("desktop-file-validate", path).CombinedOutput(); err != nil || len(output) > 0 {
-		t.Errorf("desktop-file-validate: %v: %s", err, output)
-	}
+	validateDesktopEntry(t, filepath.Join(filepath.Dir(mustGetwd(t)), "packaging", "linux", appID+".desktop"))
 }
 
 // The AUR reads .SRCINFO, not PKGBUILD.
@@ -217,16 +241,12 @@ func withoutPackageVersion(sourceInfo string) string {
 	return regexp.MustCompile(`(?m)^\tpkgver = .*\n`).ReplaceAllString(sourceInfo, "")
 }
 
-// makepkg keeps its source folder between builds, so a file that the app no
-// longer installs must not reach the next package from there.
+// makepkg keeps its source folder between builds, so an older build there must
+// not reach the next package.
 func TestArchRecipePackagesOnlyTheLatestBuild(t *testing.T) {
 	source, environment := linuxAppSource(t)
 	sourceDirectory, packaged := filepath.Dir(source), t.TempDir()
-	obsolete := filepath.Join(sourceDirectory, "files", "bin", "obsolete")
-	if err := os.MkdirAll(filepath.Dir(obsolete), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, obsolete, "older build")
+	writeFile(t, filepath.Join(sourceDirectory, "Kamui_0.0.0_linux_"+runtime.GOARCH+".tar.gz"), "older build")
 
 	// makepkg runs each function from srcdir with these variables set.
 	recipe := filepath.Join(filepath.Dir(mustGetwd(t)), "packaging", "arch", "PKGBUILD")
@@ -237,9 +257,10 @@ func TestArchRecipePackagesOnlyTheLatestBuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build and package: %v: %s", err, output)
 	}
-	// The staging folder is not where pacman installs the programs.
-	if strings.Contains(string(output), "note:") {
-		t.Errorf("build asked for its staging folder on PATH:\n%s", output)
+	// The build folders are not where pacman installs the programs.
+	entry := readFile(t, linuxDesktopEntry(filepath.Join(packaged, "usr")))
+	if entry != readRepositoryFile(t, "packaging", "linux", "dev.narasaka.kamui.desktop") {
+		t.Errorf("package does not hold the relocatable desktop entry:\n%s", entry)
 	}
 	var files []string
 	if err := filepath.WalkDir(packaged, func(path string, entry os.DirEntry, err error) error {
@@ -348,6 +369,48 @@ func checkLinuxAppVersions(t *testing.T, prefix string) {
 	}
 	if !strings.Contains(readFile(t, filepath.Join(prefix, "bin", "kamui")), tapTestCommit) {
 		t.Errorf("kamui was built without commit %s, so its controller identity differs from the release's CLI", tapTestCommit)
+	}
+}
+
+func linuxDesktopEntry(prefix string) string {
+	return filepath.Join(prefix, "share", "applications", "dev.narasaka.kamui.desktop")
+}
+
+// checkLinuxAppLauncher starts the menu entry under prefix as GLib desktops do.
+// The session's PATH can lack the prefix, or hold another kamui-app.
+func checkLinuxAppLauncher(t *testing.T, prefix string) {
+	t.Helper()
+	gio, err := exec.LookPath("gio")
+	if err != nil {
+		t.Log("gio is not installed; not starting the desktop entry")
+		return
+	}
+	other, home := t.TempDir(), t.TempDir()
+	writeExecutable(t, filepath.Join(other, "kamui-app"), "#!/bin/sh\necho another app\n")
+	launch := func(entry, path string) string {
+		command := exec.Command(gio, "launch", entry)
+		command.Env = []string{"HOME=" + home, "PATH=" + path}
+		output, err := command.Output()
+		if err != nil {
+			t.Errorf("gio launch %q with PATH=%s: %v", entry, path, err)
+		}
+		return string(output)
+	}
+	for _, path := range []string{"/usr/bin:/bin", other + ":/usr/bin:/bin"} {
+		if output := launch(linuxDesktopEntry(prefix), path); output != "kamui-app 1.2.3\n" {
+			t.Errorf("with PATH=%s, the desktop entry under %q started %q", path, prefix, output)
+		}
+	}
+}
+
+func validateDesktopEntry(t *testing.T, path string) {
+	t.Helper()
+	if _, err := exec.LookPath("desktop-file-validate"); err != nil {
+		t.Log("desktop-file-validate is not installed")
+		return
+	}
+	if output, err := exec.Command("desktop-file-validate", path).CombinedOutput(); err != nil || len(output) > 0 {
+		t.Errorf("desktop-file-validate: %v: %s", err, output)
 	}
 }
 

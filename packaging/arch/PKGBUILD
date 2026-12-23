@@ -48,20 +48,15 @@ prepare() {
 }
 
 build() {
-  # makepkg keeps srcdir between builds, so files that an earlier build
-  # installed here would end up in this package.
-  rm -rf "${srcdir}/files"
   cd kamui
   # 0.0.0 only marks a development build: the app never updates itself on Linux.
-  # This PATH keeps the script from asking you to put the staging folder on
-  # yours; pacman installs the programs in /usr/bin.
-  PATH="${srcdir}/files/bin:${PATH}" \
+  KAMUI_OUTPUT_ROOT="$srcdir" \
     RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true GOFLAGS="-mod=readonly -modcacherw" \
-    scripts/build-linux-app.sh 0.0.0 --install "${srcdir}/files"
+    scripts/build-linux-app.sh 0.0.0
 }
 
 package() {
   install -d "${pkgdir}/usr"
-  cp -r --no-preserve=ownership files/. "${pkgdir}/usr"
+  tar -xzf Kamui_0.0.0_linux_*.tar.gz -C "${pkgdir}/usr"
   mv "${pkgdir}/usr/share/licenses/kamui" "${pkgdir}/usr/share/licenses/${pkgname}"
 }

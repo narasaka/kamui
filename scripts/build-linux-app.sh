@@ -5,6 +5,8 @@
 # KAMUI_OUTPUT_ROOT (dist by default). With --install PREFIX, it installs the
 # same files under PREFIX instead. The archive's paths are relative to a prefix,
 # so `tar -xzf ARCHIVE -C ~/.local` and `--install ~/.local` give the same files.
+# Only the menu entry differs: an installed one names PREFIX/bin/kamui-app, so
+# packages, whose files move after the build, use the archive.
 #
 # Both programs go in PREFIX/bin. The CLI uses the same link-time version,
 # KAMUI_BUILD_COMMIT, and KAMUI_BUILD_DATE as the release's other CLI binaries,
@@ -29,6 +31,12 @@ if [[ $# -eq 3 ]]; then
     echo "PREFIX must be an absolute path: '$prefix'" >&2
     exit 2
   fi
+  # GLib looks for a program before it reads "%%" as "%", and a desktop entry
+  # holds only UTF-8 without control characters.
+  if [[ "$prefix" == *[%[:cntrl:]]* ]] || ! iconv -f UTF-8 -t UTF-8 <<< "$prefix" > /dev/null 2>&1; then
+    printf 'desktops cannot start an app from a PREFIX with "%%", control characters, or invalid UTF-8: %q\n' "$prefix" >&2
+    exit 2
+  fi
   prefix="$(realpath --canonicalize-missing --no-symlinks -- "$prefix")"
 fi
 
@@ -46,6 +54,7 @@ case "$(uname -m)" in
 esac
 
 repository_root="$(cd "$(dirname "$0")/.." && pwd)"
+desktop_entry="${repository_root}/packaging/linux/dev.narasaka.kamui.desktop"
 commit="${KAMUI_BUILD_COMMIT:-$(git -C "$repository_root" rev-parse HEAD)}"
 build_date="${KAMUI_BUILD_DATE:-unknown}"
 ldflags="-s -w -buildid= -X github.com/narasaka/kamui/internal/version.Version=${version} -X github.com/narasaka/kamui/internal/version.Commit=${commit} -X github.com/narasaka/kamui/internal/version.BuildDate=${build_date}"
@@ -72,8 +81,7 @@ install_files() {
   # install replaces a running program's file instead of writing into it.
   install -Dm755 "${work}/kamui" "${root}/bin/kamui"
   install -Dm755 "${target_dir}/${target}/release/kamui-app" "${root}/bin/kamui-app"
-  install -Dm644 "${repository_root}/packaging/linux/dev.narasaka.kamui.desktop" \
-    "${root}/share/applications/dev.narasaka.kamui.desktop"
+  install -Dm644 "$desktop_entry" "${root}/share/applications/dev.narasaka.kamui.desktop"
   for size in 16 32 64 128 256 512; do
     install -Dm644 "${repository_root}/assets/brand/icon-${size}.png" \
       "${root}/share/icons/hicolor/${size}x${size}/apps/dev.narasaka.kamui.png"
@@ -84,13 +92,20 @@ install_files() {
 }
 
 if [[ -n "$prefix" ]]; then
+  # Exec quotes its argument, then the file format escapes backslashes.
+  program="$(sed 's/["`$\]/\\&/g; s/\\/\\\\/g' <<< "${prefix}/bin/kamui-app")"
+  {
+    grep -v -e '^#' -e '^Exec=' "$desktop_entry"
+    printf 'Exec="%s"\n' "$program"
+  } > "${work}/entry"
+  desktop_entry="${work}/entry"
   install_files "$prefix"
   # Desktops reload their icon cache when the theme folder changes.
   touch "${prefix}/share/icons/hicolor"
   echo "Installed kamui and kamui-app in ${prefix}/bin"
   found="$(command -v kamui || true)"
   if [[ "$found" != "${prefix}/bin/kamui" ]]; then
-    echo "note: kamui on your PATH is ${found:-missing}; put ${prefix}/bin first on PATH so your desktop, the app, and your terminal use this build" >&2
+    echo "note: kamui on your PATH is ${found:-missing}; put ${prefix}/bin first on PATH so the app and your terminal use this build" >&2
   fi
   exit 0
 fi
