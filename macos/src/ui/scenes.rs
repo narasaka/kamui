@@ -4,8 +4,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use rune::TextEdit;
-
 use super::model::{Backend, Model, Page};
 use super::onboarding::{Step, Tour};
 use super::platform::Platform;
@@ -282,7 +280,7 @@ pub static SCENES: &[Scene] = &[
             PromptKind::Secret,
             &format!("Enter passphrase for key '{key}': "),
         );
-        m.answer = TextEdit::new("hunter2");
+        m.answer.replace_text("hunter2");
     }),
     ("connect-failed", |m| {
         fresh(m);
@@ -425,6 +423,38 @@ pub static SCENES: &[Scene] = &[
             PromptKind::Confirm,
             &format!("Allow use of key {key}?\nKey fingerprint SHA256:2bT5x0Y9."),
         );
+    }),
+    ("prompt-replaced", |m| {
+        m.pending.insert("lab".into());
+        m.page = Page::Session("lab".into());
+        prompt(m, "pi", PromptKind::Secret, "pi@192.168.1.50's password: ");
+        prompt(m, "lab", PromptKind::Secret, "lab@10.0.0.9's password: ");
+        m.prompt_withdrawn("pi", 1);
+    }),
+    ("confirm-replaced", |m| {
+        m.pending.insert("lab".into());
+        m.page = Page::Session("lab".into());
+        prompt(m, "pi", PromptKind::Secret, "pi@192.168.1.50's password: ");
+        let key = home(m, ".ssh/id_ecdsa_sk");
+        prompt(
+            m,
+            "lab",
+            PromptKind::Confirm,
+            &format!("Allow use of key {key}?\nKey fingerprint SHA256:2bT5x0Y9."),
+        );
+        m.prompt_withdrawn("pi", 1);
+    }),
+    ("connect-prompt-replaced", |m| {
+        fresh(m);
+        tour(m, Step::Connect);
+        if let Some(t) = &mut m.tour {
+            t.choice = Some("reyna".into());
+            t.host = Some("reyna".into());
+        }
+        m.pending.insert("reyna".into());
+        prompt(m, "pi", PromptKind::Secret, "pi@192.168.1.50's password: ");
+        prompt(m, "reyna", PromptKind::Secret, "reyna's password: ");
+        m.prompt_withdrawn("pi", 1);
     }),
     ("sign-in", |m| {
         let url = url::Url::parse("https://headscale.example.com/a/1f2e3d").unwrap();

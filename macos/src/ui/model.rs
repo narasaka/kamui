@@ -129,6 +129,10 @@ pub struct PendingPrompt {
     pub destination: String,
     pub prompt: SshPrompt,
     pub responder: PromptResponder,
+    /// The host whose question kamui withdrew to bring this one forward.
+    /// The user may still be typing for that host, so the window waits for
+    /// them to choose the field or a button instead of taking the keyboard.
+    pub replaced: Option<String>,
 }
 
 /// A session page a clicked toast opened before a refresh reported the
@@ -262,6 +266,13 @@ pub struct Model {
     pub updates: Updates,
     /// Seconds on the window's clock at the last frame.
     pub clock: f64,
+}
+
+/// An empty answer whose field has the keyboard as soon as it shows.
+fn focused_answer() -> TextEdit {
+    let mut answer = TextEdit::new("");
+    answer.focused = true;
+    answer
 }
 
 impl Model {
@@ -777,7 +788,7 @@ impl Model {
         responder: PromptResponder,
     ) {
         if self.prompts.is_empty() {
-            self.answer = TextEdit::new("");
+            self.answer = focused_answer();
         }
         self.prompt_serial += 1;
         self.prompts.push(PendingPrompt {
@@ -785,6 +796,7 @@ impl Model {
             destination: destination.to_owned(),
             prompt,
             responder,
+            replaced: None,
         });
         self.backend.show_window();
     }
@@ -798,6 +810,9 @@ impl Model {
             .retain(|p| !(p.destination == destination && p.prompt.id == id));
         if front == Some((destination.to_owned(), id)) {
             self.answer = TextEdit::new("");
+            if let Some(next) = self.prompts.first_mut() {
+                next.replaced = Some(destination.to_owned());
+            }
         }
     }
 
@@ -829,7 +844,7 @@ impl Model {
             PromptKind::Confirm => "yes".to_owned(),
             _ => self.answer.text.to_owned(),
         };
-        self.answer = TextEdit::new("");
+        self.answer = focused_answer();
         pending.responder.reply(PromptReply::Answer(answer));
     }
 
@@ -840,7 +855,7 @@ impl Model {
             return;
         }
         let pending = self.prompts.remove(0);
-        self.answer = TextEdit::new("");
+        self.answer = focused_answer();
         if pending.prompt.kind == PromptKind::Confirm {
             pending.responder.reply(PromptReply::Decline);
             return;
@@ -848,7 +863,10 @@ impl Model {
         if self.in_flight(&pending.destination) {
             self.stopping.insert(pending.destination.clone());
         }
-        self.withdraw_all(&pending.destination);
+        // The user cancelled these, so the next host's question isn't a
+        // surprise and takes the keyboard as usual.
+        self.prompts
+            .retain(|p| p.destination != pending.destination);
         let id = self.next_stop(&pending.destination);
         self.backend
             .stop_then_decline(pending.destination, pending.responder, id);

@@ -43,15 +43,34 @@ fn prompt_text(text_el: El, text: &str, height: f32) -> El {
     }
 }
 
+/// Why a question that took a withdrawn one's place isn't ready for typing.
+fn replaced_notice(prompt: &PendingPrompt, replaced: &str) -> String {
+    let action = match prompt.prompt.kind {
+        PromptKind::Confirm => "choose a button",
+        _ => "select the field",
+    };
+    format!(
+        "The question from {replaced} was withdrawn before you answered it. To answer this one from {}, {action}.",
+        prompt.destination
+    )
+}
+
 /// The answer field and the two buttons, shared by the dialog and the
 /// tour's inline card. Every handler names its prompt by serial, so a press
 /// that began on a prompt kamui then withdrew can't answer the next one.
+/// Typing has no such name, so a prompt that took a withdrawn one's place
+/// says so, and takes no keys until the user picks its field or a button.
 fn controls(p: Paint, m: &Model, prompt: &PendingPrompt) -> El {
     let serial = prompt.serial;
     let (accept, decline) = match prompt.prompt.kind {
         PromptKind::Confirm => ("Allow", "Deny"),
         _ => ("Continue", "Cancel"),
     };
+    let accept = Button::new(accept)
+        .variant(ButtonVariant::Contrast)
+        .on_press(move |m: &mut Model| m.answer_prompt(serial))
+        .build(p.k)
+        .key("accept");
     let buttons = row()
         .key("buttons")
         .w_full()
@@ -64,25 +83,30 @@ fn controls(p: Paint, m: &Model, prompt: &PendingPrompt) -> El {
                 .build(p.k)
                 .key("decline"),
         )
-        .child(
-            Button::new(accept)
-                .variant(ButtonVariant::Contrast)
-                .on_press(move |m: &mut Model| m.answer_prompt(serial))
-                .build(p.k)
-                .key("accept")
-                .default_button(),
-        );
+        .child(if prompt.replaced.is_none() {
+            accept.default_button()
+        } else {
+            accept
+        });
     let mut body = col().key(format!("controls-{serial}")).w_full().gap(12.0);
-    if prompt.prompt.kind != PromptKind::Confirm {
-        // Every prompt starts with a new answer, which the field marks
-        // secure as it first shows. Asking for focus only until then lets
-        // the user type at once and still move focus afterwards.
-        let mut answer = m.answer.clone();
-        if !answer.is_secure() {
-            answer.focused = true;
-        }
+    if let Some(replaced) = &prompt.replaced {
         body = body.child(
-            TextInput::new(&answer)
+            text(replaced_notice(prompt, replaced))
+                .key("replaced")
+                .w_full()
+                .font(DESCRIPTION)
+                .color(p.strong())
+                .wrap()
+                .wrap_anywhere()
+                // First in line for the dialog's focus, ahead of its close
+                // button, which a typed space would press.
+                .focusable(true)
+                .tab_index(1),
+        );
+    }
+    if prompt.prompt.kind != PromptKind::Confirm {
+        body = body.child(
+            TextInput::new(&m.answer)
                 .secure()
                 .label(format!("Answer for {}", prompt.destination))
                 .width(None)
@@ -537,6 +561,160 @@ mod tests {
         type_text(&mut rt, "three");
         key(&mut rt, Key::Enter);
         assert_eq!(*last.lock().unwrap(), answered(3, "three"));
+    }
+
+    fn withdraw(rt: &mut Runtime<Model>, host: &'static str, id: i64) {
+        rt.update(move |m, _| m.prompt_withdrawn(host, id));
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn click(rt: &mut Runtime<Model>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn typing_for_a_withdrawn_question_never_reaches_the_next_one() {
+        // Lab's question is a dialog in both; the tour shows pi's inline.
+        for m in [scenes::fixture(), tour()] {
+            let mut rt = window(m);
+            let first = arrive(&mut rt, "pi", 1, PromptKind::Secret);
+            let next = arrive(&mut rt, "lab", 1, PromptKind::Secret);
+            type_text(&mut rt, "open ");
+            withdraw(&mut rt, "pi", 1);
+            // A space would press a focused button, and Return the default.
+            type_text(&mut rt, "sesame now");
+            key(&mut rt, Key::Enter);
+            settle(&mut rt);
+            type_text(&mut rt, " x");
+            key(&mut rt, Key::Enter);
+            assert_eq!(*first.lock().unwrap(), "");
+            assert_eq!(*next.lock().unwrap(), "");
+            assert_eq!(rt.state.prompts.len(), 1, "lab still waits");
+            assert_eq!(rt.state.answer.text, "");
+            assert!(rt.find("replaced").is_some(), "the window says why");
+
+            click(&mut rt, "answer");
+            assert!(rt.has_secure_focus());
+            type_text(&mut rt, "lab pass");
+            key(&mut rt, Key::Enter);
+            assert_eq!(*next.lock().unwrap(), answered(1, "lab pass"));
+        }
+    }
+
+    #[test]
+    fn tab_reaches_a_replacement_questions_field() {
+        // Here the replacement comes from the same host, so the tour shows it
+        // inline too. Tab visits only fields on a Mac by default.
+        let cases: [(fn() -> Model, bool); 2] = [(scenes::fixture, false), (tour, true)];
+        for (model, inline) in cases {
+            for tab_visits_controls in [true, false] {
+                let mut rt = window(model());
+                rt.set_tab_visits_controls(tab_visits_controls);
+                arrive(&mut rt, "pi", 1, PromptKind::Secret);
+                let next = arrive(&mut rt, "pi", 2, PromptKind::Secret);
+                type_text(&mut rt, "one");
+                withdraw(&mut rt, "pi", 1);
+                type_text(&mut rt, " more");
+                key(&mut rt, Key::Enter);
+                settle(&mut rt);
+                assert_eq!(prompt_is_inline(&rt.state), inline);
+                assert_eq!(*next.lock().unwrap(), "");
+                assert_eq!(rt.state.answer.text, "");
+                // The tour's page has other controls before the field.
+                for _ in 0..12 {
+                    if !rt.has_secure_focus() {
+                        key(&mut rt, Key::Tab);
+                    }
+                }
+                assert!(rt.has_secure_focus());
+                type_text(&mut rt, "two");
+                key(&mut rt, Key::Enter);
+                assert_eq!(*next.lock().unwrap(), answered(2, "two"));
+            }
+        }
+    }
+
+    #[test]
+    fn typing_for_a_withdrawn_question_never_allows_a_confirmation() {
+        let mut rt = window(scenes::fixture());
+        arrive(&mut rt, "pi", 1, PromptKind::Secret);
+        let confirm = arrive(&mut rt, "lab", 2, PromptKind::Confirm);
+        let last = arrive(&mut rt, "reyna", 3, PromptKind::Secret);
+        type_text(&mut rt, "open");
+        withdraw(&mut rt, "pi", 1);
+        type_text(&mut rt, " sesame");
+        key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        key(&mut rt, Key::Enter);
+        assert_eq!(*confirm.lock().unwrap(), "");
+        // From the notice, past the close button and Deny, to Allow.
+        for _ in 0..3 {
+            key(&mut rt, Key::Tab);
+        }
+        key(&mut rt, Key::Text(" ".into()));
+        assert_eq!(*confirm.lock().unwrap(), answered(2, "yes"));
+        // Answering on purpose brings the next question up as usual.
+        type_text(&mut rt, "three");
+        key(&mut rt, Key::Enter);
+        assert_eq!(*last.lock().unwrap(), answered(3, "three"));
+    }
+
+    #[test]
+    fn a_host_that_ends_leaves_the_next_question_waiting_but_cancel_does_not() {
+        let queue = || {
+            let mut rt = window(scenes::fixture());
+            arrive(&mut rt, "pi", 1, PromptKind::Secret);
+            arrive(&mut rt, "pi", 2, PromptKind::Secret);
+            let lab = arrive(&mut rt, "lab", 1, PromptKind::Secret);
+            type_text(&mut rt, "half");
+            (rt, lab)
+        };
+        let (mut rt, lab) = queue();
+        rt.update(|m, tx| m.connect_finished("pi", Ok(Vec::new()), tx));
+        rt.frame(1.0 / 60.0);
+        type_text(&mut rt, "way");
+        key(&mut rt, Key::Enter);
+        assert_eq!(*lab.lock().unwrap(), "");
+
+        let (mut rt, lab) = queue();
+        key(&mut rt, Key::Escape);
+        type_text(&mut rt, "mine");
+        key(&mut rt, Key::Enter);
+        assert_eq!(*lab.lock().unwrap(), answered(1, "mine"));
+    }
+
+    #[test]
+    fn keys_before_the_window_redraws_never_reach_the_next_question() {
+        for kind in [PromptKind::Secret, PromptKind::Confirm] {
+            let mut rt = window(scenes::fixture());
+            arrive(&mut rt, "pi", 1, PromptKind::Secret);
+            let next = arrive(&mut rt, "lab", 1, kind);
+            type_text(&mut rt, "hun");
+            rt.update(|m, _| m.prompt_withdrawn("pi", 1));
+            for c in ["t", "e", "r", " ", "2"] {
+                rt.key(event(Key::Text(c.into())));
+            }
+            rt.key(event(Key::Enter));
+            settle(&mut rt);
+            assert_eq!(*next.lock().unwrap(), "");
+            assert_eq!(rt.state.answer.text, "");
+            assert!(!rt.has_secure_focus());
+        }
+    }
+
+    #[test]
+    fn a_question_withdrawn_behind_the_front_one_changes_nothing() {
+        let mut rt = window(scenes::fixture());
+        let first = arrive(&mut rt, "pi", 1, PromptKind::Secret);
+        arrive(&mut rt, "lab", 1, PromptKind::Secret);
+        type_text(&mut rt, "hun");
+        withdraw(&mut rt, "lab", 1);
+        type_text(&mut rt, "ter2");
+        key(&mut rt, Key::Enter);
+        assert_eq!(*first.lock().unwrap(), answered(1, "hunter2"));
     }
 
     #[test]
