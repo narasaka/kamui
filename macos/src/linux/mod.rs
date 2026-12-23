@@ -6,9 +6,15 @@
 //! uses, starts in the tray. Closing the window leaves Kamui in the tray
 //! when the desktop shows one and quits it otherwise, so it never runs
 //! where nobody can reach it; when the tray goes and stays away, the window
-//! comes back. Messages and prompts bring the window forward,
-//! since Linux has no toast that every desktop draws. Quitting leaves
-//! sessions running, because they live in kamui's controller.
+//! comes back. Quitting leaves sessions running, because they live in
+//! kamui's controller.
+//!
+//! Messages and prompts show in the window, since Linux has no toast that
+//! every desktop draws. They open it when it is hidden. One that is open
+//! without the keyboard stays where it is and asks for attention, which
+//! Hyprland and sway show as an urgent window. Only the user, from the tray
+//! or by starting Kamui again, brings an open window to where they are
+//! ([`activate`]). The tray names a prompt for as long as it waits.
 
 mod autostart;
 mod instance;
@@ -77,7 +83,11 @@ struct LinuxBackend {
     /// Wayland reports no lost focus then, and Rune, which reports only
     /// changes, says nothing when the next window gets the keyboard. It is
     /// wrong for a next window that opens without the keyboard, such as
-    /// behind a fullscreen one, until that window has had it once.
+    /// behind a fullscreen one, until that window has had it once. Until
+    /// then a prompt doesn't mark it urgent and [`activate`] doesn't open it
+    /// anew. Resetting this on close is no fix: Rune stays silent for a
+    /// window that does get the keyboard, and [`activate`] would open that
+    /// one anew.
     focused: Cell<bool>,
     quitting: Arc<AtomicBool>,
 }
@@ -139,6 +149,12 @@ impl Backend for LinuxBackend {
         self.prefs.set_recents(recents);
     }
 
+    /// Opens a hidden window, which most compositors give the keyboard, or
+    /// asks for attention for an open one, which on Wayland marks it urgent
+    /// where it is. Unlike [`activate`], it never opens an open window anew:
+    /// a prompt or message comes on its own, and that would take the keyboard
+    /// from what the user is doing. Menu items that show the window call this
+    /// too, and the tray follows them with [`activate`].
     fn show_window(&self) {
         // Asking for a window that has the keyboard would mark it urgent.
         if !self.window_in_front() && !self.quitting.load(Ordering::SeqCst) {
@@ -220,8 +236,9 @@ impl Newest {
 /// real input, and Omarchy's launcher and tray give none. New windows do get
 /// the keyboard there, so a window left behind is opened anew, which also
 /// brings it to the workspace the user is on. The model keeps everything it
-/// shows. One that is new, or opened since, stays: it only waits for the
-/// keyboard.
+/// shows, such as a prompt. One that is new, or opened since, stays: it only
+/// waits for the keyboard. Prompts and messages, which nobody asked for,
+/// don't come here but to [`Backend::show_window`].
 fn activate(engine: &Engine, wayland: bool, token: Option<String>) {
     let handle = engine.handle.clone();
     let asked = NEWEST
