@@ -1,4 +1,4 @@
-//! The app's state and every change to it. Views read it; the macOS host
+//! The app's state and every change to it. Views read it; the desktop host
 //! and the window's handlers change it on the UI thread. Work that blocks
 //! (running kamui) goes through [`Backend`], which reports back with
 //! `AppHandle::update`, so the model itself never waits and tests drive it
@@ -13,6 +13,7 @@ use rune::{TextEdit, Tx};
 use url::Url;
 
 use super::onboarding::Tour;
+use super::platform::Platform;
 use super::toast::{Toast, Tone};
 use crate::core::prompt::{PromptKind, PromptReply, PromptResponder, SshPrompt};
 use crate::core::update::{self, Release};
@@ -35,9 +36,19 @@ pub trait Backend {
     /// in the destination's later sessions too. `id` comes back with the
     /// result in `Model::ports_stopped`.
     fn stop_ports(&self, destination: String, ports: Vec<u16>, save: bool, id: u64);
+    /// Brings the menu bar item or tray icon in line with the model.
+    fn sync_menu(&self, _m: &Model) {}
+    /// Whether Kamui opens at login.
+    fn launches_at_login(&self) -> bool {
+        false
+    }
     /// Registers or unregisters the login item and returns whether it is on.
     fn set_launch_at_login(&self, enabled: bool) -> Result<bool, String>;
     fn save_executable_override(&self, path: Option<String>);
+    /// Whether first-run setup is done.
+    fn onboarded(&self) -> bool {
+        true
+    }
     fn save_onboarded(&self, done: bool);
     /// Stores the recent destinations, most recent first.
     fn save_recents(&self, recents: &[String]);
@@ -53,7 +64,9 @@ pub trait Backend {
     fn toast(&self, _toast: Toast) -> bool {
         false
     }
-    /// The window closed; the app stays in the menu bar.
+    /// The window gained or lost the keyboard.
+    fn focus_changed(&self, _focused: bool) {}
+    /// The window closed; the app stays in the menu bar or tray.
     fn window_closed(&self) {}
     /// Asks GitHub whether a release newer than `current` exists. The answer
     /// comes back in `Model::update_checked`.
@@ -177,6 +190,10 @@ pub struct Snapshot {
 
 pub struct Model {
     pub backend: Rc<dyn Backend>,
+    pub platform: Platform,
+    /// A menu bar or a tray shows Kamui while its window is closed. The Mac
+    /// always has one; a Linux desktop may not.
+    pub tray: bool,
     pub sessions: Vec<Session>,
     /// Connections this app started that have not finished.
     pub pending: BTreeSet<String>,
@@ -248,6 +265,8 @@ impl Model {
     pub fn new(backend: Rc<dyn Backend>) -> Self {
         Self {
             backend,
+            platform: Platform::current(),
+            tray: true,
             sessions: Vec::new(),
             pending: BTreeSet::new(),
             stopping: BTreeSet::new(),
@@ -268,7 +287,7 @@ impl Model {
             launches_at_login: false,
             loaded: false,
             first_run_decided: false,
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: version().into(),
             page: Page::Connect,
             destination: TextEdit::new(""),
             answer: TextEdit::new(""),
@@ -897,10 +916,19 @@ impl Model {
         }
     }
 
-    /// The window closed; the app stays in the menu bar.
+    /// The window closed; the app stays in the menu bar or tray. On a
+    /// desktop without a tray nothing would show Kamui any more, so it quits.
+    /// Sessions keep running either way.
     pub fn window_closed(&mut self) {
         self.opening = None;
         self.backend.window_closed();
+        if !self.tray {
+            self.backend.quit();
+        }
+    }
+
+    pub fn sync_menu(&self) {
+        self.backend.sync_menu(self);
     }
 
     fn in_front(&self) -> bool {
@@ -958,9 +986,9 @@ impl Model {
     // Updates.
 
     /// Whether this build can update itself: a release, not a development
-    /// build.
+    /// build, on a desktop where the app isn't a package's to update.
     pub fn can_update(&self) -> bool {
-        update::updatable(&self.version)
+        self.platform.updates_itself() && update::updatable(&self.version)
     }
 
     /// Checks GitHub for a newer release. An automatic check does nothing
@@ -1055,6 +1083,14 @@ impl Model {
             None => false,
         }
     }
+}
+
+/// The version the build was given, or the crate's 0.0.0 for a development
+/// build.
+pub fn version() -> &'static str {
+    option_env!("KAMUI_APP_VERSION")
+        .filter(|v| !v.is_empty())
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 /// How often the host polls status. The tour's port step polls faster.

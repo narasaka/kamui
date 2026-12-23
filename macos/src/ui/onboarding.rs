@@ -1,7 +1,7 @@
 //! First-run setup: a short tour over the whole window that explains Kamui,
 //! checks the CLI and hosts it found, connects to a real host (answering SSH
-//! prompts inline), shows its ports arriving, and ends where Kamui lives, in
-//! the menu bar.
+//! prompts inline), shows its ports arriving, and ends where Kamui lives: the
+//! menu bar, or on Linux the tray or the app launcher.
 //!
 //! Each step checks what it can by itself. When the connection succeeds the
 //! tour holds the check for a beat ([`ADVANCE_BEAT`]) and moves on, so the
@@ -15,6 +15,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Switch, TextInput, glyphs};
 
 use super::mark::vortex;
 use super::model::{Backend, Model, Page};
+use super::platform::Platform;
 use super::prompt::inline_prompt;
 use super::theme::{self, DESCRIPTION, LEAD, Paint, TITLE, arrives, staggered};
 
@@ -232,12 +233,12 @@ fn connect(m: &mut Model) {
 
 pub fn view(p: Paint, m: &Model, tour: &Tour) -> El {
     let page = match tour.step {
-        Step::Welcome => welcome(p, tour),
-        Step::HowItWorks => how_it_works(p),
+        Step::Welcome => welcome(p, m, tour),
+        Step::HowItWorks => how_it_works(p, m),
         Step::Setup => setup(p, m),
         Step::Connect => connect_page(p, m, tour),
         Step::Ports => ports(p, m, tour),
-        Step::Done => done(p, tour),
+        Step::Done => done(p, m, tour),
     };
     col()
         .key("onboarding")
@@ -246,7 +247,7 @@ pub fn view(p: Paint, m: &Model, tour: &Tour) -> El {
         .w_full()
         .h_full()
         .fill(p.k.c.bg_deep)
-        .child(top_bar(p, tour))
+        .child(top_bar(p, m, tour))
         // kamui itself failing, such as a controller from another build,
         // shows here too, before setup's Connect could replace it.
         .children(
@@ -279,7 +280,7 @@ pub fn view(p: Paint, m: &Model, tour: &Tour) -> El {
 
 /// Back, the step dots, and Skip. The window has no title bar, so this band
 /// moves it.
-fn top_bar(p: Paint, tour: &Tour) -> El {
+fn top_bar(p: Paint, m: &Model, tour: &Tour) -> El {
     let dots = row()
         .key("steps")
         .gap(6.0)
@@ -325,7 +326,7 @@ fn top_bar(p: Paint, tour: &Tour) -> El {
         .key("top-bar")
         .w_full()
         .h(TOP_BAR)
-        .pl(84.0)
+        .pl(m.platform.top_bar_left())
         .pr(16.0)
         .center_y()
         .window_drag()
@@ -373,7 +374,7 @@ fn continue_button(p: Paint, label: &str, enabled: bool) -> El {
         .default_button()
 }
 
-fn welcome(p: Paint, tour: &Tour) -> El {
+fn welcome(p: Paint, m: &Model, tour: &Tour) -> El {
     col()
         .gap(28.0)
         .items_center()
@@ -382,15 +383,19 @@ fn welcome(p: Paint, tour: &Tour) -> El {
             heading(
                 p,
                 "Welcome to Kamui",
-                "Use your remote machine's localhost from this Mac, over SSH. Setup takes about a minute.",
+                &format!("Use your remote machine's localhost from {}, over SSH. Setup takes about a minute.", m.platform.computer()),
             ),
             1.0,
         ))
         .child(staggered(continue_button(p, "Get started", true), 2.0))
 }
 
-/// Mac ⟷ SSH ⟷ host, with the same port on both ends.
-fn diagram(p: Paint) -> El {
+/// This computer ⟷ SSH ⟷ host, with the same port on both ends.
+fn diagram(p: Paint, platform: Platform) -> El {
+    let here = match platform {
+        Platform::Mac => "This Mac",
+        Platform::Linux => "This computer",
+    };
     let machine = |key: &str, title: &str, detail: &str| {
         p.raised(key)
             .w(180.0)
@@ -439,7 +444,7 @@ fn diagram(p: Paint) -> El {
         .w(COLUMN + 80.0)
         .gap(12.0)
         .center_y()
-        .child(staggered(machine("mac", "This Mac", "localhost:3000"), 1.0))
+        .child(staggered(machine("here", here, "localhost:3000"), 1.0))
         .child(staggered(link, 2.0))
         .child(staggered(
             machine("host", "Your server", "localhost:3000"),
@@ -447,7 +452,8 @@ fn diagram(p: Paint) -> El {
         ))
 }
 
-fn how_it_works(p: Paint) -> El {
+fn how_it_works(p: Paint, m: &Model) -> El {
+    let computer = m.platform.computer();
     let point = |key: &str, rank: f32, title: &str, body: &str| {
         staggered(
             col()
@@ -473,8 +479,8 @@ fn how_it_works(p: Paint) -> El {
     col()
         .gap(32.0)
         .items_center()
-        .child(heading(p, "How Kamui works", "Services on your server's localhost show up on this Mac's localhost, on the same ports."))
-        .child(diagram(p))
+        .child(heading(p, "How Kamui works", &format!("Services on your server's localhost show up on {computer}'s localhost, on the same ports.")))
+        .child(diagram(p, m.platform))
         .child(
             row()
                 .key("points")
@@ -482,7 +488,7 @@ fn how_it_works(p: Paint) -> El {
                 .items_start()
                 .child(point("ssh", 4.0, "Your SSH, as it is", "Kamui runs your OpenSSH with your ~/.ssh/config and keys, and checks host keys as usual."))
                 .child(point("ports", 5.0, "Ports follow along", "When something starts listening on the server, it appears here. When it stops, it goes."))
-                .child(point("browser", 6.0, "Only on this Mac", "Mirrored ports listen on this Mac's loopback alone, and a port already in use here is left alone.")),
+                .child(point("browser", 6.0, &format!("Only on {computer}"), &format!("Mirrored ports listen on {computer}'s loopback alone, and a port already in use here is left alone."))),
         )
         .child(staggered(continue_button(p, "Continue", true), 7.0))
 }
@@ -573,20 +579,27 @@ fn setup(p: Paint, m: &Model) -> El {
             "Looking…",
             None,
         ),
-        (Some(_), _) if m.uses_bundled_executable() => checklist_row(
-            p,
-            "cli",
-            check(p, "check", Some(true)),
-            "kamui command-line tool",
-            "Using the copy inside Kamui. Install kamui in your terminal later and the app follows it.",
-            None,
-        ),
+        (Some(_), _) if m.uses_bundled_executable() && m.platform == Platform::Mac => {
+            checklist_row(
+                p,
+                "cli",
+                check(p, "check", Some(true)),
+                "kamui command-line tool",
+                "Using the copy inside Kamui. Install kamui in your terminal later and the app follows it.",
+                None,
+            )
+        }
         (Some(path), _) => checklist_row(
             p,
             "cli",
             check(p, "check", Some(true)),
             "kamui command-line tool",
-            &format!("Using {}, the same one as your terminal.", path.display()),
+            // The one beside the app may not be on the terminal's PATH.
+            &if m.uses_bundled_executable() {
+                format!("Using {}.", path.display())
+            } else {
+                format!("Using {}, the same one as your terminal.", path.display())
+            },
             None,
         ),
         (None, _) => checklist_row(
@@ -595,7 +608,7 @@ fn setup(p: Paint, m: &Model) -> El {
             check(p, "check", Some(false)),
             "kamui command-line tool",
             "Not found. Choose where it is installed.",
-            Some(super::window::choose_executable_button(p)),
+            Some(super::window::choose_executable_button(p, m.platform)),
         ),
     };
     let hosts = match (m.hosts.len(), loaded) {
@@ -637,7 +650,7 @@ fn setup(p: Paint, m: &Model) -> El {
         "login",
         optional(p, "check", m.launches_at_login),
         "Open at login",
-        "Keeps Kamui in the menu bar after you restart. Sessions keep running when you quit it.",
+        login_detail(m),
         Some(
             Switch::new(m.launches_at_login)
                 .label("Open at login")
@@ -666,6 +679,20 @@ fn setup(p: Paint, m: &Model) -> El {
             continue_button(p, "Continue", m.executable.is_some()),
             2.0,
         ))
+}
+
+fn login_detail(m: &Model) -> &'static str {
+    match m.platform {
+        Platform::Mac => {
+            "Keeps Kamui in the menu bar after you restart. Sessions keep running when you quit it."
+        }
+        Platform::Linux if m.tray => {
+            "Keeps Kamui in the tray after you restart. Sessions keep running when you quit it."
+        }
+        Platform::Linux => {
+            "Opens Kamui's window after you restart. Sessions keep running when you quit it."
+        }
+    }
 }
 
 fn host_row(p: Paint, host: &str, selected: bool, connected: bool) -> El {
@@ -1000,8 +1027,9 @@ fn ports(p: Paint, m: &Model, tour: &Tour) -> El {
     }
     if held > 0 {
         summary.push(format!(
-            "{held} {} in use on this Mac, so Kamui left {} alone.",
+            "{held} {} in use on {}, so Kamui left {} alone.",
             if held == 1 { "port is" } else { "ports are" },
+            m.platform.computer(),
             if held == 1 { "it" } else { "them" }
         ));
     }
@@ -1024,7 +1052,49 @@ fn ports(p: Paint, m: &Model, tour: &Tour) -> El {
         .child(staggered(continue_button(p, "Continue", true), 2.0))
 }
 
-fn done(p: Paint, tour: &Tour) -> El {
+/// Done closes the window, which would quit Kamui where nothing else shows it.
+fn done_actions(p: Paint, m: &Model) -> Vec<El> {
+    let open = if m.tray {
+        Button::new("Open Kamui")
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Large)
+    } else {
+        primary("Open Kamui")
+    }
+    .on_press_tx(|m: &mut Model, tx| finish(m, false, tx))
+    .build(p.k)
+    .key("open");
+    if !m.tray {
+        return vec![open.default_button()];
+    }
+    let done = primary("Done")
+        .on_press_tx(|m: &mut Model, tx| finish(m, true, tx))
+        .build(p.k)
+        .key("done")
+        .default_button();
+    vec![open, done]
+}
+
+/// Where Kamui goes when its window closes, and how to get it back.
+fn lives(m: &Model) -> (&'static str, &'static str) {
+    match m.platform {
+        Platform::Mac => (
+            "Lives quietly in your menu bar",
+            "Sessions keep running when you close this window. Open it again from the menu bar.",
+        ),
+        Platform::Linux if m.tray => (
+            "Lives quietly in your tray",
+            "Sessions keep running when you close this window. Open it again from the tray or your app launcher.",
+        ),
+        Platform::Linux => (
+            "Sessions outlast this window",
+            "Closing this window quits Kamui, and your sessions keep running. Open Kamui again from your app launcher.",
+        ),
+    }
+}
+
+fn done(p: Paint, m: &Model, tour: &Tour) -> El {
+    let (place, lead) = lives(m);
     let k = p.k;
     let pill = k.elevate(
         row()
@@ -1038,36 +1108,20 @@ fn done(p: Paint, tour: &Tour) -> El {
             .border(p.hair, k.c.border_weak)
             .child(vortex(p, "menubar-mark", 14.0, p.strong(), tour.turns))
             .child(el().key("sep").size(p.hair, 12.0).fill(k.c.border_base))
-            .child(
-                text("Lives quietly in your menu bar")
-                    .key("copy")
-                    .font(k.ty.small)
-                    .color(p.muted()),
-            ),
+            .child(text(place).key("copy").font(k.ty.small).color(p.muted())),
         &k.elevation.raised,
     );
     col()
         .gap(28.0)
         .items_center()
-        .child(staggered(vortex(p, "mark", 88.0, p.strong(), tour.turns), 0.0))
         .child(staggered(
-            heading(p, "Kamui is ready", "Sessions keep running when you close this window. Open it again from the menu bar."),
-            1.0,
+            vortex(p, "mark", 88.0, p.strong(), tour.turns),
+            0.0,
         ))
+        .child(staggered(heading(p, "Kamui is ready", lead), 1.0))
         .child(staggered(pill, 2.0))
         .child(staggered(
-            row()
-                .key("actions")
-                .gap(10.0)
-                .child(
-                    Button::new("Open Kamui")
-                        .variant(ButtonVariant::Neutral)
-                        .control_size(ControlSize::Large)
-                        .on_press_tx(|m: &mut Model, tx| finish(m, false, tx))
-                        .build(p.k)
-                        .key("open"),
-                )
-                .child(primary("Done").on_press_tx(|m: &mut Model, tx| finish(m, true, tx)).build(p.k).key("done").default_button()),
+            row().key("actions").gap(10.0).children(done_actions(p, m)),
             3.0,
         ))
 }

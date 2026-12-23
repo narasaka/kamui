@@ -8,6 +8,7 @@ use rune::TextEdit;
 
 use super::model::{Backend, Model, Page};
 use super::onboarding::{Step, Tour};
+use super::platform::Platform;
 use super::toast::Toast;
 use crate::core::prompt::{PromptKind, PromptResponder, SshPrompt};
 use crate::core::update::Release;
@@ -120,11 +121,11 @@ fn session(destination: &str, state: SessionState, ports: &[u16]) -> Session {
     session
 }
 
-/// A Mac with kamui installed, four hosts in ~/.ssh/config and two sessions.
+/// A computer with kamui installed, four hosts in ~/.ssh/config and two
+/// sessions.
 pub fn fixture() -> Model {
     let (mut m, _) = recorded();
-    m.executable = Some("/opt/homebrew/bin/kamui".into());
-    m.bundled = Some("/Applications/Kamui.app/Contents/Helpers/kamui".into());
+    on(&mut m, Platform::current());
     m.hosts = ["reyna", "lab", "work-box", "pi"]
         .map(String::from)
         .to_vec();
@@ -143,6 +144,28 @@ pub fn fixture() -> Model {
     m.page = Page::Session("reyna".into());
     m.version = "1.4.0".into();
     m
+}
+
+/// Puts the fixture on a desktop, with kamui where it installs there.
+pub fn on(m: &mut Model, platform: Platform) {
+    let (executable, bundled) = match platform {
+        Platform::Mac => (
+            "/opt/homebrew/bin/kamui",
+            "/Applications/Kamui.app/Contents/Helpers/kamui",
+        ),
+        Platform::Linux => ("/usr/bin/kamui", "/usr/bin/kamui"),
+    };
+    m.platform = platform;
+    m.executable = Some(executable.into());
+    m.bundled = Some(bundled.into());
+}
+
+/// A path in the user's home directory.
+fn home(m: &Model, path: &str) -> String {
+    match m.platform {
+        Platform::Mac => format!("/Users/you/{path}"),
+        Platform::Linux => format!("/home/you/{path}"),
+    }
 }
 
 fn prompt(m: &mut Model, destination: &str, kind: PromptKind, text: &str) {
@@ -167,6 +190,16 @@ pub fn release() -> Release {
         )
         .unwrap(),
     }
+}
+
+fn available(m: &mut Model) {
+    on(m, Platform::Mac);
+    m.updates.available = Some(release());
+}
+
+fn without_tray(m: &mut Model) {
+    on(m, Platform::Linux);
+    m.tray = false;
 }
 
 fn tour(m: &mut Model, step: Step) {
@@ -229,11 +262,12 @@ pub static SCENES: &[Scene] = &[
             t.host = Some("reyna".into());
         }
         m.pending.insert("reyna".into());
+        let key = home(m, ".ssh/id_ed25519");
         prompt(
             m,
             "reyna",
             PromptKind::Secret,
-            "Enter passphrase for key '/Users/you/.ssh/id_ed25519': ",
+            &format!("Enter passphrase for key '{key}': "),
         );
         m.answer = TextEdit::new("hunter2");
     }),
@@ -299,6 +333,11 @@ pub static SCENES: &[Scene] = &[
         }
     }),
     ("done", |m| tour(m, Step::Done)),
+    // A Linux desktop that shows no tray.
+    ("done-no-tray", |m| {
+        without_tray(m);
+        tour(m, Step::Done);
+    }),
     ("main", |_| {}),
     ("attention", |m| m.page = Page::Session("lab".into())),
     ("connecting", |m| {
@@ -334,6 +373,15 @@ pub static SCENES: &[Scene] = &[
             .to_vec();
     }),
     ("settings", |m| m.page = Page::Settings),
+    ("settings-no-tray", |m| {
+        without_tray(m);
+        m.page = Page::Settings;
+    }),
+    // kamui from the terminal, with another beside the app.
+    ("settings-other-cli", |m| {
+        m.executable = Some(home(m, "go/bin/kamui").into());
+        m.page = Page::Settings;
+    }),
     ("empty", |m| {
         fresh(m);
         m.problem = Some("The kamui controller running now is from another build (1.3.2). Connecting replaces it, which ends its other sessions.".into());
@@ -356,11 +404,12 @@ pub static SCENES: &[Scene] = &[
     ("confirm", |m| {
         m.pending.insert("pi".into());
         m.page = Page::Session("pi".into());
+        let key = home(m, ".ssh/id_ecdsa_sk");
         prompt(
             m,
             "pi",
             PromptKind::Confirm,
-            "Allow use of key /Users/you/.ssh/id_ecdsa_sk?\nKey fingerprint SHA256:2bT5x0Y9.",
+            &format!("Allow use of key {key}?\nKey fingerprint SHA256:2bT5x0Y9."),
         );
     }),
     ("sign-in", |m| {
@@ -405,27 +454,29 @@ pub static SCENES: &[Scene] = &[
             &format!("{text}\nVerification code: "),
         );
     }),
-    ("update", |m| m.updates.available = Some(release())),
+    // Only the Mac app updates itself.
+    ("update", available),
     ("update-bundled", |m| {
+        available(m);
         m.executable = m.bundled.clone();
-        m.updates.available = Some(release());
     }),
     ("update-installing", |m| {
-        m.updates.available = Some(release());
+        available(m);
         m.updates.installing = true;
     }),
     ("update-failed", |m| {
-        m.updates.available = Some(release());
+        available(m);
         m.updates.error = Some(
             "Kamui can't write to /Applications to update itself (Permission denied). Download the update instead."
                 .into(),
         );
     }),
     ("settings-update", |m| {
+        available(m);
         m.page = Page::Settings;
-        m.updates.available = Some(release());
     }),
     ("settings-current", |m| {
+        on(m, Platform::Mac);
         m.page = Page::Settings;
         m.updates.checked = true;
     }),

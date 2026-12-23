@@ -1400,6 +1400,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+ "zbus 6.2.1",
 ]
 
 [[package]]

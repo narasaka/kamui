@@ -8,6 +8,7 @@ pub mod mark;
 pub mod menu;
 pub mod model;
 pub mod onboarding;
+pub mod platform;
 pub mod prompt;
 pub mod scenes;
 pub mod theme;
@@ -49,7 +50,8 @@ fn poll(m: &mut Model, now: f64, tx: &mut Tx) -> bool {
     m.poll(now, tx)
 }
 
-/// ⌘W closes the window, ⌘N and ⌘, open Connect and Settings, ⌘Q quits.
+/// ⌘W (Ctrl+W on Linux) closes the window, ⌘N and ⌘, open Connect and
+/// Settings, ⌘Q quits.
 fn on_key(m: &mut Model, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match ev.key {
         Key::Command('w') => tx.close_window(),
@@ -61,7 +63,7 @@ fn on_key(m: &mut Model, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-/// The window's spec. `init` builds a fixture model; the macOS host
+/// The window's spec. `init` builds a fixture model; the desktop host
 /// replaces it with the live one, and headless runs (`--snap`, `--tree`)
 /// keep it, with [`scenes::SCENES`] to choose a state.
 pub fn spec() -> AppSpec<Model> {

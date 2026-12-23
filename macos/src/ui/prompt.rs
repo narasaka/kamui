@@ -240,7 +240,7 @@ pub fn layer(p: Paint, m: &Model, inline: bool, layer: &mut Vec<El>) {
         return;
     }
     if let Some(stop) = &m.port_stop {
-        port_stop_dialog(p, stop, layer);
+        port_stop_dialog(p, stop, m.platform.computer(), layer);
         return;
     }
     if let Some(note) = m.notes.first() {
@@ -281,13 +281,13 @@ pub fn layer(p: Paint, m: &Model, inline: bool, layer: &mut Vec<El>) {
 
 /// Asks whether to stop mirroring ports for this session only or always,
 /// which saves them in kamui's configuration for that destination.
-fn port_stop_dialog(p: Paint, stop: &PortStop, layer: &mut Vec<El>) {
+fn port_stop_dialog(p: Paint, stop: &PortStop, computer: &str, layer: &mut Vec<El>) {
     let destination = &stop.destination;
     let (title, description, it) = match stop.ports.as_slice() {
         [port] => (
             format!("Stop mirroring localhost:{port}?"),
             format!(
-                "The service keeps running on {destination}; only localhost:{port} on this Mac closes."
+                "The service keeps running on {destination}; only localhost:{port} on {computer} closes."
             ),
             "it",
         ),
@@ -305,7 +305,7 @@ fn port_stop_dialog(p: Paint, stop: &PortStop, layer: &mut Vec<El>) {
             (
                 format!("Stop mirroring {} ports?", ports.len()),
                 format!(
-                    "The services keep running on {destination}; only their ports on this Mac close: {list}."
+                    "The services keep running on {destination}; only their ports on {computer} close: {list}."
                 ),
                 "them",
             )

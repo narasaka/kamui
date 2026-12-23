@@ -1,12 +1,13 @@
-//! The menu bar item's menu, as data. The macOS host draws it as a native
-//! `NSMenu` and sends picks back through [`pick`], so the menu and what it
-//! does are tested without AppKit. Native menus keep the macOS title-case
+//! The menu bar item's and the tray's menu, as data. The macOS host draws
+//! [`items`] as a native `NSMenu`, the Linux host draws [`flat_items`] in the
+//! tray, and both send picks back through [`pick`], so the menus and what they
+//! do are tested without a desktop. Native menus keep the macOS title-case
 //! convention; the window uses sentence case.
 
 use rune::Tx;
 
 use super::model::{Model, Page, truncated};
-use crate::core::{Indicator, SessionState};
+use crate::core::{Indicator, Session, SessionState};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -239,6 +240,73 @@ pub fn items(m: &Model) -> Vec<Item> {
     });
     items.push(with(action("Quit Kamui", Action::Quit), true, Some("q")));
     items
+}
+
+/// The Linux tray's menu, without submenus or check marks, which its hosts
+/// draw unevenly: a session opens the window on its page, where its ports
+/// and Stop are. What never changes comes first, so a session that appears
+/// while the menu is open doesn't move Stop All Sessions under the pointer.
+pub fn flat_items(m: &Model) -> Vec<Item> {
+    let mut items = vec![
+        action("Open Kamui…", Action::ShowWindow),
+        action("Connect…", Action::OtherDestination),
+        with(
+            action("Stop All Sessions", Action::StopAll),
+            !m.destinations().is_empty(),
+            None,
+        ),
+        Item::Separator,
+    ];
+    if let Some(problem) = &m.problem {
+        items.push(action(truncated(problem, 70), Action::ShowWindow));
+    }
+    if let Some(prompt) = m.front_prompt() {
+        items.push(action(
+            format!("Answer {}'s SSH Prompt…", prompt.destination),
+            Action::ShowWindow,
+        ));
+    }
+    let destinations = m.destinations();
+    if destinations.is_empty() {
+        items.push(Item::Label("No Active Sessions".into()));
+    }
+    for destination in destinations {
+        let session = m
+            .session(&destination)
+            .filter(|_| !m.pending.contains(&destination));
+        let state = session.map_or("Connecting", |s| s.state.label());
+        let ports = match session.map_or(0, |s| s.mirror.mirrored_ports.len()) {
+            0 => String::new(),
+            1 => ", 1 Port".into(),
+            n => format!(", {n} Ports"),
+        };
+        items.push(action(
+            format!("{destination} — {state}{ports}"),
+            Action::ShowSession(destination),
+        ));
+    }
+    items.push(Item::Separator);
+    items.push(action("Settings…", Action::Settings));
+    items.push(action("Quit Kamui", Action::Quit));
+    items
+}
+
+/// One line on what Kamui is doing, for the tray's tooltip.
+pub fn summary(m: &Model) -> String {
+    if let Some(prompt) = m.front_prompt() {
+        return format!("Kamui: {} is waiting for an answer", prompt.destination);
+    }
+    if m.problem.is_some() || m.sessions.iter().any(Session::needs_attention) {
+        return "Kamui: needs attention".into();
+    }
+    if !m.pending.is_empty() {
+        return "Kamui: connecting".into();
+    }
+    match m.sessions.len() {
+        0 => "Kamui: no active sessions".into(),
+        1 => format!("Kamui: {}", m.sessions[0].destination),
+        n => format!("Kamui: {n} sessions"),
+    }
 }
 
 /// SF Symbols for a session's state.

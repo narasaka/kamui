@@ -7,6 +7,7 @@ use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Switch, TextInput};
 use super::mark::vortex;
 use super::model::{Model, Page};
 use super::onboarding;
+use super::platform::Platform;
 use super::theme::{self, DESCRIPTION, PANE_TITLE, Paint, card, section, setting_row, tone_tag};
 use crate::core::{Session, SessionState};
 
@@ -123,7 +124,7 @@ fn sidebar(p: Paint, m: &Model) -> El {
         .key("sidebar")
         .w(SIDEBAR_W)
         .h_full()
-        .pt(44.0)
+        .pt(m.platform.sidebar_top())
         .px(10.0)
         .pb(12.0)
         .gap(2.0)
@@ -607,7 +608,10 @@ fn ports_section(p: Paint, m: &Model, session: &Session) -> El {
                             p.dot("live", p.success(), 6.0),
                             vec![
                                 small("Stop", ButtonVariant::Ghost)
-                                    .help(format!("Stop mirroring {address} on this Mac"))
+                                    .help(format!(
+                                        "Stop mirroring {address} on {}",
+                                        m.platform.computer()
+                                    ))
                                     .on_press(move |m: &mut Model| {
                                         m.ask_stop_ports(&target, vec![port])
                                     })
@@ -724,6 +728,7 @@ fn session_page(p: Paint, m: &Model, destination: &str) -> (El, Vec<El>) {
 
     body.push(ports_section(p, m, session));
 
+    let computer = m.platform.computer();
     if !session.mirror.conflicts.is_empty() {
         let rows = session
             .mirror
@@ -734,16 +739,19 @@ fn session_page(p: Paint, m: &Model, destination: &str) -> (El, Vec<El>) {
                     p,
                     &format!("conflict-{}", c.port),
                     &format!("localhost:{}", c.port),
-                    Some(
-                        c.error
-                            .as_deref()
-                            .unwrap_or("Another program on this Mac uses this port."),
-                    ),
+                    Some(&c.error.clone().unwrap_or_else(|| {
+                        format!("Another program on {computer} uses this port.")
+                    })),
                     None,
                 )
             })
             .collect();
-        body.push(section(p, "conflicts", "Held elsewhere on this Mac", rows));
+        body.push(section(
+            p,
+            "conflicts",
+            &format!("Held elsewhere on {computer}"),
+            rows,
+        ));
     }
 
     let mut problems = Vec::new();
@@ -853,7 +861,7 @@ fn connect_page(p: Paint, m: &Model) -> (El, Vec<El>) {
             .into_iter()
             .map(|d| destination_row(p, m, &format!("recent-{d}"), d))
             .collect();
-        body.push(section(p, "recents", "Recent", rows));
+        body.push(recents_section(p, m, rows));
     }
     if m.hosts.is_empty() {
         body.push(
@@ -872,6 +880,35 @@ fn connect_page(p: Paint, m: &Model) -> (El, Vec<El>) {
         body.push(section(p, "hosts", "From ~/.ssh/config", rows));
     }
     (head, body)
+}
+
+/// The recent destinations, which a Mac clears from its menu bar menu.
+fn recents_section(p: Paint, m: &Model, rows: Vec<El>) -> El {
+    if m.platform == Platform::Mac {
+        return section(p, "recents", "Recent", rows);
+    }
+    col()
+        .key("recents")
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .key("recents-head")
+                .w_full()
+                .h(24.0)
+                .px(16.0)
+                .center_y()
+                .child(p.section_label("Recent"))
+                .child(el().key("spacer").grow(1.0))
+                .child(
+                    small("Clear", ButtonVariant::Ghost)
+                        .help("Forget recent destinations")
+                        .on_press(Model::clear_recents)
+                        .build(p.k)
+                        .key("clear-recents"),
+                ),
+        )
+        .child(card(p, "card", rows))
 }
 
 /// A destination on the Connect page, with the button that connects to it
@@ -914,14 +951,14 @@ fn destination_row(p: Paint, m: &Model, key: &str, host: &str) -> El {
     setting_row(p, key, host, detail.as_deref(), Some(control.key("action")))
 }
 
-pub fn choose_executable_button(p: Paint) -> El {
+pub fn choose_executable_button(p: Paint, platform: Platform) -> El {
     Button::new("Choose…")
         .variant(ButtonVariant::Neutral)
         .control_size(ControlSize::Small)
-        .on_press_tx(|_: &mut Model, tx: &mut Tx| {
+        .on_press_tx(move |_: &mut Model, tx: &mut Tx| {
             let options = FileDialogOptions {
                 title: "Choose the kamui executable".into(),
-                directory: Some("/opt/homebrew/bin".into()),
+                directory: Some(platform.executables().into()),
                 ..Default::default()
             };
             tx.open_file(options, |m: &mut Model, result, _| match result {
@@ -940,7 +977,7 @@ fn settings_page(p: Paint, m: &Model) -> (El, Vec<El>) {
         p,
         "login",
         "Open at login",
-        Some("Keep Kamui in the menu bar after you restart"),
+        Some(login_detail(m)),
         Some(
             Switch::new(m.launches_at_login)
                 .label("Open at login")
@@ -954,17 +991,26 @@ fn settings_page(p: Paint, m: &Model) -> (El, Vec<El>) {
         ),
     );
     let using = match &m.executable {
-        Some(_) if m.uses_bundled_executable() => "The copy inside Kamui".to_owned(),
+        Some(_) if m.uses_bundled_executable() && m.platform == Platform::Mac => {
+            "The copy inside Kamui".to_owned()
+        }
         Some(path) => path.display().to_string(),
         None => "Not found".to_owned(),
     };
     let how = if m.executable_override.is_some() {
-        "Chosen in Settings"
+        "Chosen in Settings".to_owned()
     } else {
-        "Found automatically: your terminal's kamui first, then the copy inside Kamui"
+        format!(
+            "Found automatically: your terminal's kamui first, then {}",
+            m.platform.bundled()
+        )
     };
-    let mut cli_actions = vec![choose_executable_button(p)];
-    if m.bundled.is_some() {
+    let mut cli_actions = vec![choose_executable_button(p, m.platform)];
+    // On Linux the usual install puts it on PATH, where it is found anyway.
+    let bundled_is_choice = m.platform == Platform::Mac
+        || m.executable_override.is_some()
+        || !m.uses_bundled_executable();
+    if m.bundled.is_some() && bundled_is_choice {
         let bundled = m.bundled.clone();
         cli_actions.push(
             Button::new("Use bundled kamui")
@@ -1006,7 +1052,7 @@ fn settings_page(p: Paint, m: &Model) -> (El, Vec<El>) {
                         .selectable(true),
                 )
                 .child(
-                    text(how)
+                    text(&how)
                         .key("how")
                         .font(DESCRIPTION)
                         .color(p.muted())
@@ -1028,7 +1074,6 @@ fn settings_page(p: Paint, m: &Model) -> (El, Vec<El>) {
                 .key("restart"),
         ),
     );
-    let updates = updates_section(p, m);
     let footer = col()
         .key("footer")
         .w_full()
@@ -1047,13 +1092,54 @@ fn settings_page(p: Paint, m: &Model) -> (El, Vec<El>) {
             .color(p.faint())
             .align(Align::Center),
         );
-    let body = vec![
-        section(p, "general", "General", vec![login, setup]),
-        updates,
-        section(p, "cli", "kamui command-line tool", vec![cli]),
-        footer,
-    ];
+    let mut body = vec![section(p, "general", "General", vec![login, setup])];
+    if m.platform.updates_itself() {
+        body.push(updates_section(p, m));
+    }
+    body.push(section(p, "cli", "kamui command-line tool", vec![cli]));
+    if m.platform == Platform::Linux {
+        body.push(app_section(p, m));
+    }
+    body.push(footer);
     (head, body)
+}
+
+fn login_detail(m: &Model) -> &'static str {
+    match m.platform {
+        Platform::Mac => "Keep Kamui in the menu bar after you restart",
+        Platform::Linux if m.tray => "Keep Kamui in the tray after you restart",
+        Platform::Linux => "Open Kamui's window after you restart",
+    }
+}
+
+/// What the Mac's menu bar menu does and a tray may not be there to do.
+fn app_section(p: Paint, m: &Model) -> El {
+    let stop = setting_row(
+        p,
+        "stop-all",
+        "Stop all sessions",
+        Some("Closes every connection and its mirrored ports"),
+        Some(
+            small("Stop all", ButtonVariant::Neutral)
+                .disabled(m.destinations().is_empty())
+                .on_press(Model::stop_all)
+                .build(p.k)
+                .key("stop-all-button"),
+        ),
+    );
+    let quit = setting_row(
+        p,
+        "quit",
+        "Quit Kamui",
+        Some("Your sessions keep running without it"),
+        Some(
+            small("Quit", ButtonVariant::Neutral)
+                .on_press(|m: &mut Model| m.backend.quit())
+                .build(p.k)
+                .key("quit-button"),
+        ),
+    );
+    section(p, "app", "Sessions and app", vec![stop, quit])
 }
 
 fn updates_section(p: Paint, m: &Model) -> El {
