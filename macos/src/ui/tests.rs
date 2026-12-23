@@ -129,6 +129,8 @@ fn every_scene_draws_in_both_appearances_on_both_platforms() {
                     scale: 2.0,
                 },
             );
+            // As `--snap` does.
+            rt.poll = Some(super::poll);
             rt.frame(0.0);
             settle(&mut rt);
             let words = words(&rt);
@@ -142,6 +144,25 @@ fn every_scene_draws_in_both_appearances_on_both_platforms() {
             }
         }
     }
+}
+
+#[test]
+fn the_connected_scene_keeps_its_check_while_the_app_polls() {
+    let mut m = scenes::fixture();
+    let (_, scene) = scenes::SCENES
+        .iter()
+        .find(|(name, _)| *name == "connected")
+        .unwrap();
+    scene(&mut m);
+    let mut rt = runtime(m);
+    rt.poll = Some(super::poll);
+    settle(&mut rt);
+    assert!(
+        rt.state.clock > ADVANCE_BEAT,
+        "polled past the beat the live tour holds for"
+    );
+    assert_eq!(rt.state.tour.as_ref().unwrap().step, Step::Connect);
+    assert!(rt.find("connected").is_some(), "the check still shows");
 }
 
 #[test]

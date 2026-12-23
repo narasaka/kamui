@@ -291,7 +291,9 @@ pub static SCENES: &[Scene] = &[
         if let Some(t) = &mut m.tour {
             t.choice = Some("reyna".into());
             t.host = Some("reyna".into());
-            t.advance_at = Some(f64::MAX);
+            // A day off, so the check holds however late the snapshot is.
+            // The time left has to fit a Duration.
+            t.advance_at = Some(24.0 * 60.0 * 60.0);
         }
     }),
     ("ports-empty", |m| {
