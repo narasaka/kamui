@@ -20,6 +20,12 @@ pub const FALLBACK_DIRECTORIES: [&str; 4] = [
     "~/go/bin",
     "~/.local/bin",
 ];
+/// The login shell when SHELL doesn't name one.
+const DEFAULT_SHELL: &str = if cfg!(target_os = "macos") {
+    "/bin/zsh"
+} else {
+    "/bin/sh"
+};
 const IMPORTED_VARIABLES: [&str; 2] = ["PATH", "SSH_AUTH_SOCK"];
 
 /// Where the build script places kamui inside the app bundle. The app
@@ -47,7 +53,7 @@ pub fn login_environment(
     let shell = base
         .get("SHELL")
         .filter(|s| !s.is_empty())
-        .map_or("/bin/zsh", String::as_str);
+        .map_or(DEFAULT_SHELL, String::as_str);
     let marker = format!("kamui-environment-{}", random_token());
     let fields = std::iter::once("$0".to_owned())
         .chain(IMPORTED_VARIABLES.iter().map(|v| format!("${v}")))

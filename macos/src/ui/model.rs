@@ -1,4 +1,4 @@
-//! The app's state and every change to it. Views read it; the macOS host
+//! The app's state and every change to it. Views read it; the desktop host
 //! and the window's handlers change it on the UI thread. Work that blocks
 //! (running kamui) goes through [`Backend`], which reports back with
 //! `AppHandle::update`, so the model itself never waits and tests drive it
@@ -13,6 +13,7 @@ use rune::{TextEdit, Tx};
 use url::Url;
 
 use super::onboarding::Tour;
+use super::platform::Platform;
 use super::toast::{Toast, Tone};
 use crate::core::prompt::{PromptKind, PromptReply, PromptResponder, SshPrompt};
 use crate::core::update::{self, Release};
@@ -35,9 +36,19 @@ pub trait Backend {
     /// in the destination's later sessions too. `id` comes back with the
     /// result in `Model::ports_stopped`.
     fn stop_ports(&self, destination: String, ports: Vec<u16>, save: bool, id: u64);
+    /// Brings the menu bar item or tray icon in line with the model.
+    fn sync_menu(&self, _m: &Model) {}
+    /// Whether Kamui opens at login.
+    fn launches_at_login(&self) -> bool {
+        false
+    }
     /// Registers or unregisters the login item and returns whether it is on.
     fn set_launch_at_login(&self, enabled: bool) -> Result<bool, String>;
     fn save_executable_override(&self, path: Option<String>);
+    /// Whether first-run setup is done.
+    fn onboarded(&self) -> bool {
+        true
+    }
     fn save_onboarded(&self, done: bool);
     /// Stores the recent destinations, most recent first.
     fn save_recents(&self, recents: &[String]);
@@ -53,7 +64,9 @@ pub trait Backend {
     fn toast(&self, _toast: Toast) -> bool {
         false
     }
-    /// The window closed; the app stays in the menu bar.
+    /// The window gained or lost the keyboard.
+    fn focus_changed(&self, _focused: bool) {}
+    /// The window closed; the app stays in the menu bar or tray.
     fn window_closed(&self) {}
     /// Asks GitHub whether a release newer than `current` exists. The answer
     /// comes back in `Model::update_checked`.
@@ -177,6 +190,10 @@ pub struct Snapshot {
 
 pub struct Model {
     pub backend: Rc<dyn Backend>,
+    pub platform: Platform,
+    /// A menu bar or a tray shows Kamui while its window is closed. The Mac
+    /// always has one; a Linux desktop may not.
+    pub tray: bool,
     pub sessions: Vec<Session>,
     /// Connections this app started that have not finished.
     pub pending: BTreeSet<String>,
@@ -203,6 +220,12 @@ pub struct Model {
     pub failures: BTreeMap<String, String>,
     pub prompts: Vec<PendingPrompt>,
     pub prompt_serial: u64,
+    /// The host whose question kamui withdrew while the window asked it. The
+    /// user may still be typing for that host, so the next question, queued
+    /// already or yet to arrive, waits for them to choose its field or a
+    /// button instead of taking the keyboard. Ends when they answer or
+    /// decline that question, or start a connection with none waiting.
+    pub withdrawn: Option<String>,
     pub hosts: Vec<String>,
     /// Destinations outside ~/.ssh/config this app connected to, most
     /// recent first, so they can be picked again.
@@ -216,6 +239,9 @@ pub struct Model {
     pub loaded: bool,
     /// Whether this launch has decided if it needs first-run setup.
     pub first_run_decided: bool,
+    /// Kamui started without its window, as it does at login on Linux.
+    /// Setup then waits in the window until the user opens it.
+    pub background: bool,
     pub version: String,
 
     pub page: Page,
@@ -244,10 +270,19 @@ pub struct Model {
     pub clock: f64,
 }
 
+/// An empty answer whose field has the keyboard as soon as it shows.
+fn focused_answer() -> TextEdit {
+    let mut answer = TextEdit::new("");
+    answer.focused = true;
+    answer
+}
+
 impl Model {
     pub fn new(backend: Rc<dyn Backend>) -> Self {
         Self {
             backend,
+            platform: Platform::current(),
+            tray: true,
             sessions: Vec::new(),
             pending: BTreeSet::new(),
             stopping: BTreeSet::new(),
@@ -259,6 +294,7 @@ impl Model {
             failures: BTreeMap::new(),
             prompts: Vec::new(),
             prompt_serial: 0,
+            withdrawn: None,
             hosts: Vec::new(),
             recents: Vec::new(),
             problem: None,
@@ -268,7 +304,8 @@ impl Model {
             launches_at_login: false,
             loaded: false,
             first_run_decided: false,
-            version: env!("CARGO_PKG_VERSION").into(),
+            background: false,
+            version: version().into(),
             page: Page::Connect,
             destination: TextEdit::new(""),
             answer: TextEdit::new(""),
@@ -440,14 +477,16 @@ impl Model {
         self.first_run_decided = true;
         if self.sessions.is_empty() {
             self.tour = Some(Tour::new());
-            self.backend.show_window();
+            if !self.background {
+                self.backend.show_window();
+            }
             false
         } else {
             true
         }
     }
 
-    fn default_page(&self) -> Page {
+    pub fn default_page(&self) -> Page {
         self.destinations()
             .into_iter()
             .next()
@@ -485,6 +524,11 @@ impl Model {
         self.stopping.remove(&destination);
         self.notices.remove(&destination);
         self.failures.remove(&destination);
+        if self.prompts.is_empty() {
+            // The user has moved on from a withdrawn question, so this
+            // connection's first one takes the keyboard as usual.
+            self.withdrawn = None;
+        }
         self.backend.connect(destination.clone());
         Some(destination)
     }
@@ -751,8 +795,8 @@ impl Model {
         prompt: SshPrompt,
         responder: PromptResponder,
     ) {
-        if self.prompts.is_empty() {
-            self.answer = TextEdit::new("");
+        if self.prompts.is_empty() && self.withdrawn.is_none() {
+            self.answer = focused_answer();
         }
         self.prompt_serial += 1;
         self.prompts.push(PendingPrompt {
@@ -773,6 +817,11 @@ impl Model {
             .retain(|p| !(p.destination == destination && p.prompt.id == id));
         if front == Some((destination.to_owned(), id)) {
             self.answer = TextEdit::new("");
+            // The tour's field hides while connecting and keeps the focus it
+            // had. It comes back when the connection ends, and must not take
+            // the rest of the answer in the open.
+            self.destination.focused = false;
+            self.withdrawn = Some(destination.to_owned());
         }
     }
 
@@ -800,11 +849,12 @@ impl Model {
             return;
         }
         let pending = self.prompts.remove(0);
+        self.withdrawn = None;
         let answer = match pending.prompt.kind {
             PromptKind::Confirm => "yes".to_owned(),
             _ => self.answer.text.to_owned(),
         };
-        self.answer = TextEdit::new("");
+        self.answer = focused_answer();
         pending.responder.reply(PromptReply::Answer(answer));
     }
 
@@ -815,7 +865,8 @@ impl Model {
             return;
         }
         let pending = self.prompts.remove(0);
-        self.answer = TextEdit::new("");
+        self.withdrawn = None;
+        self.answer = focused_answer();
         if pending.prompt.kind == PromptKind::Confirm {
             pending.responder.reply(PromptReply::Decline);
             return;
@@ -823,7 +874,10 @@ impl Model {
         if self.in_flight(&pending.destination) {
             self.stopping.insert(pending.destination.clone());
         }
-        self.withdraw_all(&pending.destination);
+        // The user cancelled these, so the next host's question isn't a
+        // surprise and takes the keyboard as usual.
+        self.prompts
+            .retain(|p| p.destination != pending.destination);
         let id = self.next_stop(&pending.destination);
         self.backend
             .stop_then_decline(pending.destination, pending.responder, id);
@@ -897,10 +951,19 @@ impl Model {
         }
     }
 
-    /// The window closed; the app stays in the menu bar.
+    /// The window closed; the app stays in the menu bar or tray. On a
+    /// desktop without a tray nothing would show Kamui any more, so it quits.
+    /// Sessions keep running either way.
     pub fn window_closed(&mut self) {
         self.opening = None;
         self.backend.window_closed();
+        if !self.tray {
+            self.backend.quit();
+        }
+    }
+
+    pub fn sync_menu(&self) {
+        self.backend.sync_menu(self);
     }
 
     fn in_front(&self) -> bool {
@@ -958,9 +1021,9 @@ impl Model {
     // Updates.
 
     /// Whether this build can update itself: a release, not a development
-    /// build.
+    /// build, on a desktop where the app isn't a package's to update.
     pub fn can_update(&self) -> bool {
-        update::updatable(&self.version)
+        self.platform.updates_itself() && update::updatable(&self.version)
     }
 
     /// Checks GitHub for a newer release. An automatic check does nothing
@@ -1055,6 +1118,14 @@ impl Model {
             None => false,
         }
     }
+}
+
+/// The version the build was given, or the crate's 0.0.0 for a development
+/// build.
+pub fn version() -> &'static str {
+    option_env!("KAMUI_APP_VERSION")
+        .filter(|v| !v.is_empty())
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 /// How often the host polls status. The tour's port step polls faster.

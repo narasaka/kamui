@@ -1,16 +1,19 @@
-//! The menu bar item's menu, as data. The macOS host draws it as a native
-//! `NSMenu` and sends picks back through [`pick`], so the menu and what it
-//! does are tested without AppKit. Native menus keep the macOS title-case
+//! The menu bar item's and the tray's menu, as data. The macOS host draws
+//! [`items`] as a native `NSMenu`, the Linux host draws [`flat_items`] in the
+//! tray, and both send picks back through [`pick`], so the menus and what they
+//! do are tested without a desktop. Native menus keep the macOS title-case
 //! convention; the window uses sentence case.
 
 use rune::Tx;
 
 use super::model::{Model, Page, truncated};
-use crate::core::{Indicator, SessionState};
+use crate::core::{Indicator, Session, SessionState};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     ShowWindow,
+    /// Opens the window on the sessions, first one that needs the user.
+    ShowSessions,
     ShowSession(String),
     OpenPort(u16),
     Connect(String),
@@ -241,6 +244,85 @@ pub fn items(m: &Model) -> Vec<Item> {
     items
 }
 
+/// The Linux tray's menu, without submenus or check marks, which its hosts
+/// draw unevenly.
+///
+/// Rune names an item in this menu by its position, and a click arrives with
+/// the position in the menu the user saw, not in the one Kamui has by then.
+/// So every position always holds the same action: only titles, and whether
+/// Stop All Sessions is enabled, may change. Sessions share one line, which
+/// opens the window where each has its page.
+pub fn flat_items(m: &Model) -> Vec<Item> {
+    vec![
+        action("Open Kamui…", Action::ShowWindow),
+        action(status(m), Action::ShowSessions),
+        Item::Separator,
+        action("Connect…", Action::OtherDestination),
+        with(
+            action("Stop All Sessions", Action::StopAll),
+            !m.destinations().is_empty(),
+            None,
+        ),
+        Item::Separator,
+        action("Settings…", Action::Settings),
+        action("Quit Kamui", Action::Quit),
+    ]
+}
+
+/// The tray menu's line on the sessions, or on what needs the user first.
+fn status(m: &Model) -> String {
+    if let Some(prompt) = m.front_prompt() {
+        return format!("Answer {}'s SSH Prompt…", prompt.destination);
+    }
+    if let Some(problem) = &m.problem {
+        return truncated(problem, 70);
+    }
+    let destinations = m.destinations();
+    match &destinations[..] {
+        [] => "No Active Sessions".into(),
+        [destination] => {
+            let session = m
+                .session(destination)
+                .filter(|_| !m.pending.contains(destination));
+            let state = session.map_or("Connecting", |s| s.state.label());
+            let ports = match session.map_or(0, |s| s.mirror.mirrored_ports.len()) {
+                0 => String::new(),
+                1 => ", 1 Port".into(),
+                n => format!(", {n} Ports"),
+            };
+            format!("{destination} — {state}{ports}")
+        }
+        all => {
+            let state = if m.sessions.iter().any(Session::needs_attention) {
+                " — Needs Attention"
+            } else if !m.pending.is_empty() {
+                " — Connecting"
+            } else {
+                ""
+            };
+            format!("{} Sessions{state}", all.len())
+        }
+    }
+}
+
+/// One line on what Kamui is doing, for the tray's tooltip.
+pub fn summary(m: &Model) -> String {
+    if let Some(prompt) = m.front_prompt() {
+        return format!("Kamui: {} is waiting for an answer", prompt.destination);
+    }
+    if m.problem.is_some() || m.sessions.iter().any(Session::needs_attention) {
+        return "Kamui: needs attention".into();
+    }
+    if !m.pending.is_empty() {
+        return "Kamui: connecting".into();
+    }
+    match m.sessions.len() {
+        0 => "Kamui: no active sessions".into(),
+        1 => format!("Kamui: {}", m.sessions[0].destination),
+        n => format!("Kamui: {n} sessions"),
+    }
+}
+
 /// SF Symbols for a session's state.
 fn symbol(state: &SessionState, attention: bool) -> &'static str {
     match state {
@@ -261,6 +343,17 @@ pub fn pick(m: &mut Model, action: Action, tx: &mut Tx) {
                     .into_iter()
                     .next()
                     .map_or(Page::Connect, Page::Session);
+            }
+            m.backend.show_window();
+        }
+        Action::ShowSessions => {
+            if m.tour.is_none() {
+                let attention = m.sessions.iter().find(|s| s.needs_attention());
+                if let Some(session) = attention {
+                    m.page = Page::Session(session.destination.clone());
+                } else if !matches!(m.page, Page::Session(_)) {
+                    m.page = m.default_page();
+                }
             }
             m.backend.show_window();
         }

@@ -10,6 +10,7 @@ use rune::{Env, Runtime, TextEdit};
 use super::menu::{self, Action, Item};
 use super::model::{Model, Page, PendingPrompt, RECENT_LIMIT, Snapshot};
 use super::onboarding::{ADVANCE_BEAT, Step, Tour};
+use super::platform::Platform;
 use super::scenes::{self, Recorder};
 use super::toast::{self, Toast, ToastState, Tone};
 use super::{SIZE, view};
@@ -96,12 +97,30 @@ fn ask(m: &mut Model, destination: &str, kind: PromptKind) -> Arc<Mutex<String>>
     written
 }
 
+/// Everything the window says.
+fn words(rt: &Runtime<Model>) -> String {
+    rt.elements()
+        .into_iter()
+        .flat_map(|e| [e.text, e.label])
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[test]
-fn every_scene_draws_in_both_appearances() {
+fn every_scene_draws_in_both_appearances_on_both_platforms() {
     for (name, scene) in scenes::SCENES {
-        for dark in [false, true] {
+        for (dark, platform) in [
+            (false, Platform::Mac),
+            (true, Platform::Mac),
+            (false, Platform::Linux),
+            (true, Platform::Linux),
+        ] {
             let mut m = scenes::fixture();
+            scenes::on(&mut m, platform);
             scene(&mut m);
+            let platform = scenes::only_on(name).unwrap_or(platform);
+            assert_eq!(m.platform, platform, "scene {name} changed desktop");
             let mut rt = Runtime::new(
                 m,
                 view,
@@ -111,11 +130,40 @@ fn every_scene_draws_in_both_appearances() {
                     scale: 2.0,
                 },
             );
+            // As `--snap` does.
+            rt.poll = Some(super::poll);
             rt.frame(0.0);
             settle(&mut rt);
-            assert!(!rt.elements().is_empty(), "scene {name} drew nothing");
+            let words = words(&rt);
+            assert!(!words.is_empty(), "scene {name} drew nothing");
+            let foreign: &[&str] = match platform {
+                Platform::Mac => &["this computer", "tray", "/home/"],
+                Platform::Linux => &["Mac", "menu bar", "/Users/", "brew", "inside Kamui"],
+            };
+            for word in foreign {
+                assert!(!words.contains(word), "{platform:?} {name} says {word:?}");
+            }
         }
     }
+}
+
+#[test]
+fn the_connected_scene_keeps_its_check_while_the_app_polls() {
+    let mut m = scenes::fixture();
+    let (_, scene) = scenes::SCENES
+        .iter()
+        .find(|(name, _)| *name == "connected")
+        .unwrap();
+    scene(&mut m);
+    let mut rt = runtime(m);
+    rt.poll = Some(super::poll);
+    settle(&mut rt);
+    assert!(
+        rt.state.clock > ADVANCE_BEAT,
+        "polled past the beat the live tour holds for"
+    );
+    assert_eq!(rt.state.tour.as_ref().unwrap().step, Step::Connect);
+    assert!(rt.find("connected").is_some(), "the check still shows");
 }
 
 #[test]
@@ -1718,9 +1766,10 @@ fn a_plain_stop_that_fails_is_reported_at_once() {
 
 // Updates.
 
-/// The fixture as a release build, so it can update.
+/// The fixture as a Mac release build, so it can update.
 fn release_build() -> (Model, Rc<Recorder>) {
     let (mut m, recorder) = fixture();
+    scenes::on(&mut m, Platform::Mac);
     m.version = "1.4.0".into();
     (m, recorder)
 }
@@ -1993,4 +2042,159 @@ fn selecting_on_one_page_leaves_the_others_alone() {
     assert!(m.selected_ports("reyna").is_empty());
     m.ask_stop_selected("reyna");
     assert!(m.port_stop.is_none());
+}
+
+// Linux.
+
+fn on_linux(tray: bool) -> (Model, Rc<Recorder>) {
+    let (mut m, recorder) = fixture();
+    scenes::on(&mut m, Platform::Linux);
+    m.version = "1.4.0".into();
+    m.tray = tray;
+    (m, recorder)
+}
+
+#[test]
+fn closing_the_window_quits_only_where_nothing_else_shows_kamui() {
+    let (mut m, recorder) = on_linux(true);
+    m.window_closed();
+    assert_eq!(recorder.calls(), ["closed"]);
+
+    let (mut m, recorder) = on_linux(false);
+    m.window_closed();
+    assert_eq!(recorder.calls(), ["closed", "quit"]);
+}
+
+#[test]
+fn without_a_tray_setup_does_not_offer_to_close_its_window() {
+    let (mut m, _) = on_linux(false);
+    m.tour = Some(Tour::at(Step::Done));
+    let mut rt = runtime(m);
+    settle(&mut rt);
+    assert!(rt.find("done").is_none());
+    press(&mut rt, "open");
+    assert!(rt.state.tour.is_none());
+
+    let (mut m, _) = on_linux(true);
+    m.tour = Some(Tour::at(Step::Done));
+    assert!(runtime(m).find("done").is_some());
+}
+
+#[test]
+fn the_package_updates_kamui_on_linux() {
+    let (mut m, recorder) = on_linux(true);
+    m.check_for_updates(true);
+    m.check_for_updates(false);
+    assert!(recorder.calls().is_empty());
+    m.page = Page::Settings;
+    let rt = runtime(m);
+    assert!(rt.find("updates").is_none());
+}
+
+#[test]
+fn linux_settings_do_what_the_mac_menu_does() {
+    let (mut m, recorder) = on_linux(false);
+    m.page = Page::Settings;
+    let mut rt = runtime(m);
+    assert!(
+        rt.find("bundled").is_none(),
+        "the kamui installed with the app is the one it found"
+    );
+    // The section sits below the fold.
+    rt.wheel(500.0, 300.0, -2000.0);
+    settle(&mut rt);
+    press(&mut rt, "stop-all-button");
+    press(&mut rt, "quit-button");
+    assert_eq!(recorder.calls(), ["stop-all", "quit"]);
+
+    let (mut m, recorder) = on_linux(false);
+    m.page = Page::Connect;
+    m.recents = vec!["a@b".into()];
+    let mut rt = runtime(m);
+    press(&mut rt, "clear-recents");
+    assert!(rt.state.recents.is_empty());
+    assert_eq!(recorder.calls(), ["recents "]);
+}
+
+/// What each position in the tray's menu does.
+fn tray_actions(m: &Model) -> Vec<Option<Action>> {
+    menu::flat_items(m)
+        .into_iter()
+        .map(|item| match item {
+            Item::Action { action, .. } => Some(action),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The tray menu's line on the sessions.
+fn tray_status(m: &Model) -> String {
+    titles(&menu::flat_items(m))[1].clone()
+}
+
+#[test]
+fn a_position_in_the_tray_menu_never_changes_its_action() {
+    let (mut m, _) = on_linux(true);
+    let actions = tray_actions(&m);
+    assert_eq!(
+        titles(&menu::flat_items(&m)),
+        [
+            "Open Kamui…",
+            "2 Sessions — Needs Attention",
+            "Connect…",
+            "Stop All Sessions",
+            "Settings…",
+            "Quit Kamui",
+        ]
+    );
+    m.sessions.truncate(1);
+    assert_eq!(tray_status(&m), "reyna — Connected, 3 Ports");
+    assert_eq!(tray_actions(&m), actions);
+
+    m.pending.insert("pi".into());
+    assert_eq!(tray_status(&m), "2 Sessions — Connecting");
+    ask(&mut m, "pi", PromptKind::Secret);
+    assert_eq!(tray_status(&m), "Answer pi's SSH Prompt…");
+    assert_eq!(menu::summary(&m), "Kamui: pi is waiting for an answer");
+    assert_eq!(tray_actions(&m), actions);
+
+    m.prompts.clear();
+    m.problem = Some("kamui was not found".into());
+    assert_eq!(tray_status(&m), "kamui was not found");
+    assert_eq!(tray_actions(&m), actions);
+
+    m.problem = None;
+    m.pending.clear();
+    m.sessions.clear();
+    assert_eq!(tray_status(&m), "No Active Sessions");
+    assert_eq!(tray_actions(&m), actions);
+}
+
+#[test]
+fn the_tray_opens_the_sessions_on_the_one_that_needs_the_user() {
+    let (mut m, recorder) = on_linux(true);
+    let mut tx = rune::Tx::default();
+    menu::pick(&mut m, Action::ShowSessions, &mut tx);
+    assert_eq!(m.page, Page::Session("lab".into()));
+    m.sessions.truncate(1);
+    m.page = Page::Settings;
+    menu::pick(&mut m, Action::ShowSessions, &mut tx);
+    assert_eq!(m.page, Page::Session("reyna".into()));
+    m.sessions.clear();
+    m.page = Page::Settings;
+    menu::pick(&mut m, Action::ShowSessions, &mut tx);
+    assert_eq!(m.page, Page::Connect);
+    assert_eq!(recorder.calls(), ["show", "show", "show"]);
+}
+
+#[test]
+fn setup_waits_for_the_window_when_kamui_started_in_the_background() {
+    for (background, calls) in [(true, &[][..]), (false, &["show"][..])] {
+        let (mut m, recorder) = on_linux(true);
+        m.sessions.clear();
+        m.background = background;
+        assert!(!m.decide_first_run(false, true));
+        assert!(m.tour.is_some());
+        assert_eq!(recorder.calls(), calls);
+    }
 }

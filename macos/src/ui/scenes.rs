@@ -4,10 +4,9 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use rune::TextEdit;
-
 use super::model::{Backend, Model, Page};
 use super::onboarding::{Step, Tour};
+use super::platform::Platform;
 use super::toast::Toast;
 use crate::core::prompt::{PromptKind, PromptResponder, SshPrompt};
 use crate::core::update::Release;
@@ -120,11 +119,11 @@ fn session(destination: &str, state: SessionState, ports: &[u16]) -> Session {
     session
 }
 
-/// A Mac with kamui installed, four hosts in ~/.ssh/config and two sessions.
+/// A computer with kamui installed, four hosts in ~/.ssh/config and two
+/// sessions.
 pub fn fixture() -> Model {
     let (mut m, _) = recorded();
-    m.executable = Some("/opt/homebrew/bin/kamui".into());
-    m.bundled = Some("/Applications/Kamui.app/Contents/Helpers/kamui".into());
+    on(&mut m, Platform::current());
     m.hosts = ["reyna", "lab", "work-box", "pi"]
         .map(String::from)
         .to_vec();
@@ -143,6 +142,28 @@ pub fn fixture() -> Model {
     m.page = Page::Session("reyna".into());
     m.version = "1.4.0".into();
     m
+}
+
+/// Puts the fixture on a desktop, with kamui where it installs there.
+pub fn on(m: &mut Model, platform: Platform) {
+    let (executable, bundled) = match platform {
+        Platform::Mac => (
+            "/opt/homebrew/bin/kamui",
+            "/Applications/Kamui.app/Contents/Helpers/kamui",
+        ),
+        Platform::Linux => ("/usr/bin/kamui", "/usr/bin/kamui"),
+    };
+    m.platform = platform;
+    m.executable = Some(executable.into());
+    m.bundled = Some(bundled.into());
+}
+
+/// A path in the user's home directory.
+fn home(m: &Model, path: &str) -> String {
+    match m.platform {
+        Platform::Mac => format!("/Users/you/{path}"),
+        Platform::Linux => format!("/home/you/{path}"),
+    }
 }
 
 fn prompt(m: &mut Model, destination: &str, kind: PromptKind, text: &str) {
@@ -169,6 +190,16 @@ pub fn release() -> Release {
     }
 }
 
+fn available(m: &mut Model) {
+    on(m, Platform::Mac);
+    m.updates.available = Some(release());
+}
+
+fn without_tray(m: &mut Model) {
+    on(m, Platform::Linux);
+    m.tray = false;
+}
+
 fn tour(m: &mut Model, step: Step) {
     m.tour = Some(Tour::at(step));
 }
@@ -181,6 +212,19 @@ fn fresh(m: &mut Model) {
 
 /// A named state for a snapshot.
 pub type Scene = (&'static str, fn(&mut Model));
+
+/// The one desktop a scene is for, where the other has no such state. Every
+/// other scene draws on whichever desktop the fixture is on.
+pub fn only_on(scene: &str) -> Option<Platform> {
+    match scene {
+        // Only the Mac app updates itself.
+        "update" | "update-bundled" | "update-installing" | "update-failed" | "settings-update"
+        | "settings-current" => Some(Platform::Mac),
+        // Only a Linux desktop may show no tray.
+        "done-no-tray" | "settings-no-tray" => Some(Platform::Linux),
+        _ => None,
+    }
+}
 
 pub static SCENES: &[Scene] = &[
     ("welcome", |m| {
@@ -229,13 +273,14 @@ pub static SCENES: &[Scene] = &[
             t.host = Some("reyna".into());
         }
         m.pending.insert("reyna".into());
+        let key = home(m, ".ssh/id_ed25519");
         prompt(
             m,
             "reyna",
             PromptKind::Secret,
-            "Enter passphrase for key '/Users/you/.ssh/id_ed25519': ",
+            &format!("Enter passphrase for key '{key}': "),
         );
-        m.answer = TextEdit::new("hunter2");
+        m.answer.replace_text("hunter2");
     }),
     ("connect-failed", |m| {
         fresh(m);
@@ -257,7 +302,9 @@ pub static SCENES: &[Scene] = &[
         if let Some(t) = &mut m.tour {
             t.choice = Some("reyna".into());
             t.host = Some("reyna".into());
-            t.advance_at = Some(f64::MAX);
+            // A day off, so the check holds however late the snapshot is.
+            // The time left has to fit a Duration.
+            t.advance_at = Some(24.0 * 60.0 * 60.0);
         }
     }),
     ("ports-empty", |m| {
@@ -299,6 +346,10 @@ pub static SCENES: &[Scene] = &[
         }
     }),
     ("done", |m| tour(m, Step::Done)),
+    ("done-no-tray", |m| {
+        without_tray(m);
+        tour(m, Step::Done);
+    }),
     ("main", |_| {}),
     ("attention", |m| m.page = Page::Session("lab".into())),
     ("connecting", |m| {
@@ -334,6 +385,15 @@ pub static SCENES: &[Scene] = &[
             .to_vec();
     }),
     ("settings", |m| m.page = Page::Settings),
+    ("settings-no-tray", |m| {
+        without_tray(m);
+        m.page = Page::Settings;
+    }),
+    // kamui from the terminal, with another beside the app.
+    ("settings-other-cli", |m| {
+        m.executable = Some(home(m, "go/bin/kamui").into());
+        m.page = Page::Settings;
+    }),
     ("empty", |m| {
         fresh(m);
         m.problem = Some("The kamui controller running now is from another build (1.3.2). Connecting replaces it, which ends its other sessions.".into());
@@ -356,12 +416,45 @@ pub static SCENES: &[Scene] = &[
     ("confirm", |m| {
         m.pending.insert("pi".into());
         m.page = Page::Session("pi".into());
+        let key = home(m, ".ssh/id_ecdsa_sk");
         prompt(
             m,
             "pi",
             PromptKind::Confirm,
-            "Allow use of key /Users/you/.ssh/id_ecdsa_sk?\nKey fingerprint SHA256:2bT5x0Y9.",
+            &format!("Allow use of key {key}?\nKey fingerprint SHA256:2bT5x0Y9."),
         );
+    }),
+    ("prompt-replaced", |m| {
+        m.pending.insert("lab".into());
+        m.page = Page::Session("lab".into());
+        prompt(m, "pi", PromptKind::Secret, "pi@192.168.1.50's password: ");
+        prompt(m, "lab", PromptKind::Secret, "lab@10.0.0.9's password: ");
+        m.prompt_withdrawn("pi", 1);
+    }),
+    ("confirm-replaced", |m| {
+        m.pending.insert("lab".into());
+        m.page = Page::Session("lab".into());
+        prompt(m, "pi", PromptKind::Secret, "pi@192.168.1.50's password: ");
+        let key = home(m, ".ssh/id_ecdsa_sk");
+        prompt(
+            m,
+            "lab",
+            PromptKind::Confirm,
+            &format!("Allow use of key {key}?\nKey fingerprint SHA256:2bT5x0Y9."),
+        );
+        m.prompt_withdrawn("pi", 1);
+    }),
+    ("connect-prompt-replaced", |m| {
+        fresh(m);
+        tour(m, Step::Connect);
+        if let Some(t) = &mut m.tour {
+            t.choice = Some("reyna".into());
+            t.host = Some("reyna".into());
+        }
+        m.pending.insert("reyna".into());
+        prompt(m, "pi", PromptKind::Secret, "pi@192.168.1.50's password: ");
+        prompt(m, "reyna", PromptKind::Secret, "reyna's password: ");
+        m.prompt_withdrawn("pi", 1);
     }),
     ("sign-in", |m| {
         let url = url::Url::parse("https://headscale.example.com/a/1f2e3d").unwrap();
@@ -405,27 +498,28 @@ pub static SCENES: &[Scene] = &[
             &format!("{text}\nVerification code: "),
         );
     }),
-    ("update", |m| m.updates.available = Some(release())),
+    ("update", available),
     ("update-bundled", |m| {
+        available(m);
         m.executable = m.bundled.clone();
-        m.updates.available = Some(release());
     }),
     ("update-installing", |m| {
-        m.updates.available = Some(release());
+        available(m);
         m.updates.installing = true;
     }),
     ("update-failed", |m| {
-        m.updates.available = Some(release());
+        available(m);
         m.updates.error = Some(
             "Kamui can't write to /Applications to update itself (Permission denied). Download the update instead."
                 .into(),
         );
     }),
     ("settings-update", |m| {
+        available(m);
         m.page = Page::Settings;
-        m.updates.available = Some(release());
     }),
     ("settings-current", |m| {
+        on(m, Platform::Mac);
         m.page = Page::Settings;
         m.updates.checked = true;
     }),
