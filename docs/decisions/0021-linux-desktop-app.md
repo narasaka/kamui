@@ -55,7 +55,8 @@ so the app and the terminal share one build and one controller (ADR 0007).
 `make install-linux-app` builds from source into `PREFIX`, `~/.local` by
 default, and needs no root. `make linux-app VERSION=X.Y.Z` builds
 `Kamui_X.Y.Z_linux_ARCH.tar.gz` with the same layout; the release workflow
-publishes one for each architecture and lists both in `checksums.txt`.
+publishes one for each architecture and lists both in
+`linux-app-checksums.txt`.
 `packaging/arch/` holds a recipe that builds the `kamui-git` package from `main`
 for `makepkg -si`. Nothing uploads it to the AUR.
 

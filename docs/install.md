@@ -217,8 +217,8 @@ arch=amd64
 file="Kamui_${version}_linux_$arch.tar.gz"
 base="https://github.com/narasaka/kamui/releases/download/v$version"
 curl -fLO "$base/$file" &&
-  curl -fLO "$base/checksums.txt" &&
-  grep -F "$file" checksums.txt | sha256sum --check &&
+  curl -fLO "$base/linux-app-checksums.txt" &&
+  grep -F "$file" linux-app-checksums.txt | sha256sum --check &&
   mkdir -p ~/.local &&
   tar -xzf "$file" -C ~/.local
 ```
@@ -414,7 +414,7 @@ base64 -i developer-id-macos.p12 | tr -d '\n'
 The release fails before building anything when any of these secrets is
 missing, because `brew install narasaka/tap/kamui` installs the app. The
 workflow never publishes an unsigned macOS app. The Linux archives aren't
-signed; `checksums.txt` is their only integrity check.
+signed; `linux-app-checksums.txt` is their only integrity check.
 
 After the release commit is on `main`, push an annotated semantic-version tag:
 
@@ -430,12 +430,12 @@ Ubuntu 24.04, which is why they need glibc 2.39. It also builds the universal
 menu bar app with a `kamui` that has the same release identity as the formula,
 signs both with the hardened runtime, and notarizes and staples it as
 `Kamui_VERSION_macos.zip`. It publishes all of these with `checksums.txt`, which
-covers the CLI binaries and both Linux archives. Finally,
-`scripts/update-homebrew-tap.rb` writes `kamui-cli.rb` and `Casks/kamui.rb` to
-the tap from this repository's `Formula/kamui-cli.rb` and `Casks/kamui.rb`
-templates. The cask records the macOS archive's SHA-256, which `checksums.txt`
-leaves out. Do not update the published formula or cask manually before the tag
-exists.
+covers only the CLI binaries, and `linux-app-checksums.txt`, which covers both
+Linux archives. Finally, `scripts/update-homebrew-tap.rb` writes `kamui-cli.rb`
+and `Casks/kamui.rb` to the tap from this repository's `Formula/kamui-cli.rb`
+and `Casks/kamui.rb` templates. The cask records the macOS archive's SHA-256,
+which neither file lists. Do not update the published formula or cask manually
+before the tag exists.
 
 Maintainers can reproduce the release's CLI binaries with:
 
