@@ -6,6 +6,8 @@ PLAN.md
 /kamui
 *.test
 *.prof
+/desktop/target/
+# Left over in checkouts from when the app lived in macos/.
 /macos/target/
 
 # Local development state

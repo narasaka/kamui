@@ -52,7 +52,7 @@ func TestReleaseWorkflowRequiresSignedMenuBarApp(t *testing.T) {
 
 func TestCaskTemplateMatchesMenuBarAppBundle(t *testing.T) {
 	cask := readRepositoryFile(t, "Casks", "kamui.rb")
-	infoPlist := readRepositoryFile(t, "macos", "Resources", "Info.plist")
+	infoPlist := readRepositoryFile(t, "desktop", "Resources", "Info.plist")
 	buildScript := readRepositoryFile(t, "scripts", "build-macos-app.sh")
 
 	if !strings.Contains(buildScript, `archive="${output_root}/Kamui_${version}_macos.zip"`) ||
@@ -67,7 +67,7 @@ func TestCaskTemplateMatchesMenuBarAppBundle(t *testing.T) {
 		!strings.Contains(buildScript, `"${app}/Contents/Resources/AppIcon.icns"`) {
 		t.Fatal("app bundle does not ship and declare AppIcon.icns")
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(mustGetwd(t)), "macos", "Resources", "AppIcon.icns")); err != nil {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(mustGetwd(t)), "desktop", "Resources", "AppIcon.icns")); err != nil {
 		t.Fatalf("app icon is missing: %v", err)
 	}
 	if !strings.Contains(buildScript, `"${app}/Contents/Helpers/kamui"`) {

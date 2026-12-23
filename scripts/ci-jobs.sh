@@ -9,8 +9,8 @@ set -f
 # Each line names a job group and the path globs it covers. In these globs,
 # * also matches /.
 filters='
-go             *.go go.mod go.sum .golangci* Makefile cmd/* internal/* integration/* scripts/* Casks/* Formula/* macos/Resources/*
-macos-app      macos/* Makefile scripts/build-macos-app.sh Casks/* go.mod go.sum cmd/* internal/*
+go             *.go go.mod go.sum .golangci* Makefile cmd/* internal/* integration/* scripts/* Casks/* Formula/* desktop/Resources/*
+macos-app      desktop/* Makefile scripts/build-macos-app.sh Casks/* go.mod go.sum cmd/* internal/*
 browser-smoke  go.mod go.sum cmd/* internal/* integration/*
 site           site/* docs/* *.md
 '
