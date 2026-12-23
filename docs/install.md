@@ -96,10 +96,12 @@ Pick one way:
 
 - [Arch Linux and Omarchy](#arch-linux-and-omarchy): build a package that
   pacman installs and removes.
-- [From source](#from-source): on any distribution, build and install into
-  `~/.local` without root.
+- [From source](#from-source): build and install into `~/.local` without root.
 - [From a release archive](#from-a-release-archive): unpack a build from a
   release that includes the Linux app, without Go or Rust.
+
+All three need a glibc-based distribution on AMD64 or ARM64. On one that uses
+musl, such as Alpine, install [the CLI alone](#linux-cli-only).
 
 If you already have a `kamui` command, read
 [replacing another install](#replacing-another-install) first.
@@ -146,12 +148,8 @@ This installs into `~/.local`:
 ~/.local/share/licenses/kamui   the license
 ```
 
-`~/.local/bin` must be on your `PATH`. Check that your shell finds this
-`kamui`, then open **Kamui** from your application launcher:
-
-```sh
-command -v kamui
-```
+[Check your `PATH`](#check-your-path), then open **Kamui** from your
+application launcher.
 
 `kamui --version` reports `v0.0.0` for a build from source, including the Arch
 package.
@@ -183,6 +181,13 @@ sudo dnf install openssh-clients xdg-utils vulkan-loader libwayland-client \
 If you don't have a Vulkan driver, `mesa-vulkan-drivers` covers AMD and Intel
 GPUs on Debian, Ubuntu, and Fedora.
 
+Two parts of the app need something more from your desktop:
+
+- **Choose…** in Settings opens a file picker through `xdg-desktop-portal`. It
+  needs a portal backend with a file picker, such as `xdg-desktop-portal-gtk`.
+- The tray icon needs a session D-Bus and
+  [a desktop that shows tray icons](linux-app.md#the-system-tray).
+
 To build it, you also need [Go](https://go.dev/dl/) 1.26.2 or later,
 [rustup](https://rustup.rs), which fetches the Rust toolchain the repository
 pins, and:
@@ -208,23 +213,49 @@ Fedora 40; `ldd --version` prints yours. It also needs the libraries for
 running the app from the [prerequisites](#prerequisites).
 
 Set `version` to the release, without the `v`, and `arch` to `amd64` or
-`arm64`. This downloads the archive, checks it against the release's checksums,
-and unpacks it into `~/.local` only if it matches:
+`arm64`. This downloads the archive into a temporary folder, checks it against
+the release's checksums, and unpacks it into `~/.local` only if it matches:
 
 ```sh
-version=X.Y.Z
-arch=amd64
-file="Kamui_${version}_linux_$arch.tar.gz"
-base="https://github.com/narasaka/kamui/releases/download/v$version"
-curl -fLO "$base/$file" &&
-  curl -fLO "$base/linux-app-checksums.txt" &&
-  grep -F "$file" linux-app-checksums.txt | sha256sum --check &&
-  mkdir -p ~/.local &&
-  tar -xzf "$file" -C ~/.local
+(
+  version=X.Y.Z
+  arch=amd64
+  file="Kamui_${version}_linux_$arch.tar.gz"
+  base="https://github.com/narasaka/kamui/releases/download/v$version"
+  dir=$(mktemp -d) &&
+    trap 'rm -rf "$dir"' EXIT &&
+    cd "$dir" &&
+    curl -fLO "$base/$file" &&
+    curl -fLO "$base/linux-app-checksums.txt" &&
+    sha256sum --check --ignore-missing linux-app-checksums.txt &&
+    mkdir -p ~/.local &&
+    tar -xzf "$file" -C ~/.local
+)
 ```
 
-It installs the same files as [a source install](#from-source), so
-`~/.local/bin` must be on your `PATH`.
+It installs the same files as [a source install](#from-source).
+[Check your `PATH`](#check-your-path), then open **Kamui** from your
+application launcher.
+
+### Check your PATH
+
+A source install, a release archive, and the CLI binary put `kamui` in
+`~/.local/bin`. See which one your shell finds:
+
+```sh
+command -v kamui
+```
+
+This should print `.local/bin/kamui` in your home directory. If it prints
+nothing, add this line to your login shell's profile, such as `~/.profile`, or
+`~/.zprofile` for zsh:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Then log out and back in, so your application launcher finds `kamui-app` too.
+If it prints another path, [replace that install](#replacing-another-install).
 
 ### Replacing another install
 
@@ -245,26 +276,31 @@ Remove the others the way you installed them:
 
 ### Update
 
-The app doesn't update itself. Update it the way you installed it, then quit
-Kamui and open it again. The next connection replaces the old background
-controller, so start any other sessions again.
+The app doesn't update itself. Update it the way you installed it, then
+[quit Kamui](linux-app.md#closing-and-quitting) and open it again. The next
+connection replaces the old background controller, so start any other sessions
+again.
 
-For the Arch package, run this at the top of your clone. `makepkg` writes the version it
-built into `PKGBUILD`, and `git restore` undoes that so the pull is clean:
+For the Arch package, build from a new temporary clone:
 
 ```sh
-git restore packaging/arch/PKGBUILD
-git pull
-cd packaging/arch
-makepkg -si
+(
+  dir=$(mktemp -d /var/tmp/kamui.XXXXXX) &&
+    trap 'rm -rf "$dir"' EXIT &&
+    git clone --depth 1 https://github.com/narasaka/kamui "$dir/kamui" &&
+    cd "$dir/kamui/packaging/arch" &&
+    makepkg -si
+)
 ```
 
-For a source install, run this at the top of your clone, with the same `PREFIX` if you set
-one:
+This doesn't touch the clone you installed from, so changes you made to its
+`PKGBUILD` stay there and aren't in this build.
+
+For a source install, run this at the top of your clone, with the same `PREFIX`
+if you set one:
 
 ```sh
-git pull
-make install-linux-app
+git pull --ff-only && make install-linux-app
 ```
 
 For a release archive, repeat [the install](#from-a-release-archive) with the
@@ -315,19 +351,28 @@ go install github.com/narasaka/kamui/cmd/kamui@latest
 
 Or with a binary from the
 [releases page](https://github.com/narasaka/kamui/releases). Set `version` to
-the release, without the `v`, and `arch` to `amd64` or `arm64`. This installs
-the binary only if it matches the release's checksums:
+the release, without the `v`, and `arch` to `amd64` or `arm64`. This downloads
+the binary into a temporary folder and installs it only if it matches the
+release's checksums:
 
 ```sh
-version=X.Y.Z
-arch=amd64
-file="kamui_${version}_linux_$arch"
-base="https://github.com/narasaka/kamui/releases/download/v$version"
-curl -fLO "$base/$file" &&
-  curl -fLO "$base/checksums.txt" &&
-  grep -F "$file" checksums.txt | sha256sum --check &&
-  install -Dm755 "$file" ~/.local/bin/kamui
+(
+  version=X.Y.Z
+  arch=amd64
+  file="kamui_${version}_linux_$arch"
+  base="https://github.com/narasaka/kamui/releases/download/v$version"
+  dir=$(mktemp -d) &&
+    trap 'rm -rf "$dir"' EXIT &&
+    cd "$dir" &&
+    curl -fLO "$base/$file" &&
+    curl -fLO "$base/checksums.txt" &&
+    sha256sum --check --ignore-missing checksums.txt &&
+    install -Dm755 "$file" ~/.local/bin/kamui
+)
 ```
+
+Then run `command -v kamui`. If it doesn't print `.local/bin/kamui` in your home
+directory, [check your `PATH`](#check-your-path).
 
 Update a binary by repeating those steps with a newer version, and uninstall it
 by deleting `~/.local/bin/kamui`. For the other two, see
@@ -369,14 +414,27 @@ Kamui uses these default paths:
 ```text
 macOS: ~/Library/Application Support/kamui
 Linux configuration: $XDG_CONFIG_HOME/kamui (default: ~/.config/kamui)
-Linux app preferences: under $XDG_CONFIG_HOME (default: ~/.config)
 Linux state and profiles: $XDG_STATE_HOME/kamui (default: ~/.local/state/kamui)
 Linux controller runtime: $XDG_RUNTIME_DIR/kamui
 ```
 
 When `XDG_RUNTIME_DIR` is unavailable, Linux controller files use the
-`runtime` directory beneath the Kamui state root. Stop active sessions with
-`kamui stop --all` before removing these directories.
+`runtime` directory beneath the Kamui state root.
+
+The Linux app adds its own:
+
+```text
+Preferences: $XDG_CONFIG_HOME/dev.narasaka.kamui/prefs.json
+Open at login: $XDG_CONFIG_HOME/autostart/dev.narasaka.kamui.desktop
+Lock and socket: $XDG_RUNTIME_DIR/dev.narasaka.kamui
+```
+
+Here too, `XDG_CONFIG_HOME` defaults to `~/.config`. Without `XDG_RUNTIME_DIR`,
+the lock and socket are in `$XDG_STATE_HOME/dev.narasaka.kamui` (default:
+`~/.local/state/dev.narasaka.kamui`).
+
+Quit the app and stop active sessions with `kamui stop --all` before removing
+these directories.
 
 ## Publishing a release
 

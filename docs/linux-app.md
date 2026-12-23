@@ -15,7 +15,12 @@ leaves sessions running.
 
 ## Opening Kamui
 
-Open **Kamui** from your application launcher, or run `kamui-app`.
+Open **Kamui** from your application launcher, or run `kamui-app`. Only one
+Kamui runs at a time: opening it again shows the window of the one that runs.
+
+`kamui-app --background` starts in the tray without a window. If the desktop
+shows no tray within 15 seconds, Kamui opens its window instead. If Kamui
+already runs, the command changes nothing.
 
 The first time it opens with no sessions running, Kamui walks you through
 setup: it checks the `kamui` it found and the hosts in `~/.ssh/config`,
@@ -43,48 +48,79 @@ destination you type. For a browser whose `localhost` is the host's, run
 
 When a host needs a key passphrase, a password, a host-key decision, or a
 second factor, the app asks in a dialog that names the host. It passes the
-answer to Kamui in memory and never stores or logs it. See
-[when SSH needs to ask you something](menu-bar-app.md#when-ssh-needs-to-ask-you-something).
+answer to Kamui in memory and never stores or logs it. **Cancel** stops
+connecting to that host. For Tailscale sign-in links and keys that need a touch,
+see [when SSH needs to ask you something](menu-bar-app.md#when-ssh-needs-to-ask-you-something).
 
 ## The system tray
 
-On a desktop with a system tray, Kamui adds an icon with a short menu for
-opening the window and quitting. Closing the window then leaves Kamui in the
-tray.
+On a desktop with a system tray, Kamui adds an icon. Clicking it opens the
+window, and its menu has:
+
+- **Open Kamui…** and **Connect…**, which opens the Connect page;
+- **Stop All Sessions**;
+- **Answer foo's SSH Prompt…**, while `foo` waits for an answer;
+- each session with its state and number of ports, which opens its page;
+- **Settings…** and **Quit Kamui**.
+
+Everything in the menu is also in the window.
 
 The tray uses the StatusNotifierItem protocol over D-Bus. KDE Plasma and most
-bars, such as Waybar, support it. GNOME needs an extension, such as
+bars with a tray, such as Waybar, support it. GNOME needs an extension, such as
 [AppIndicator Support](https://extensions.gnome.org/extension/615/appindicator-support/).
-Without a tray, Kamui is an ordinary window, and everything works from there.
+
+## Closing and quitting
+
+With a tray, closing the window leaves Kamui in the tray, and an SSH prompt you
+haven't answered waits there. Without a tray, closing the window quits Kamui.
+
+**Quit Kamui** in the tray menu, or **Quit** in Settings, quits it either way.
+Connected sessions keep running. A connection that is waiting for you to answer
+an SSH prompt ends, so connect to that host again.
 
 ## Settings
 
-- **Open at login** starts Kamui when you log in to your desktop, through an
-  XDG autostart entry in `$XDG_CONFIG_HOME/autostart` (default:
-  `~/.config/autostart`). Some window managers, such as Sway, don't run
-  autostart entries themselves; start `kamui-app` from their configuration
-  instead.
-- The `kamui` executable the app runs. It uses the one on your `PATH`, so the
-  app and your terminal run the same build. **Choose…** picks another.
-- **Run setup again**.
+- **Open at login** runs `kamui-app --background` when you log in to your
+  desktop, through an XDG autostart entry. Some window managers, such as Sway,
+  don't run autostart entries themselves; put that command in their
+  configuration instead.
+- **Run setup again** replays the first-launch setup.
+- **kamui command-line tool** shows [the `kamui` the app runs](#which-kamui-it-uses)
+  and changes it.
+- **Stop all** ends every session, and **Quit** quits the app.
 
-The app keeps its preferences, such as recent destinations, under
-`$XDG_CONFIG_HOME` (default: `~/.config`). Port rules and other session
+The app keeps its chosen `kamui`, its recent destinations, and whether setup is
+done in `$XDG_CONFIG_HOME/dev.narasaka.kamui/prefs.json` (default:
+`~/.config/dev.narasaka.kamui/prefs.json`). Port rules and other session
 settings live in the [configuration file](configuration.md), which the CLI
-shares.
+shares. [User data](install.md#user-data) lists every path.
+
+## Which kamui it uses
+
+The app runs the first `kamui` it finds:
+
+1. on your login shell's `PATH`, so the app and your terminal run the same
+   build;
+2. in `/usr/local/bin`, `~/go/bin`, or `~/.local/bin`;
+3. next to `kamui-app`, where the app's packages install it.
+
+**Choose…** in Settings picks another, and **Use bundled kamui**, when shown,
+picks the one next to `kamui-app`. The app then runs only that one: if it goes
+missing, the app reports that it can't find `kamui` rather than trying another.
+**Find automatically** goes back to the order above.
 
 ## Updates
 
 The Linux app doesn't update itself. Update it the way you installed it; see
-[updating the Linux app](install.md#update). Quit Kamui and open it again
-afterwards. The next connection from the app or a terminal replaces the old
-background controller, which ends its other sessions.
+[updating the Linux app](install.md#update). [Quit Kamui](#closing-and-quitting)
+and open it again afterwards. The next connection from the app or a terminal
+replaces the old background controller, which ends its other sessions.
 
 ## Troubleshooting
 
-- **The app doesn't find `kamui`, or uses the wrong one.** Run
-  `command -v kamui`. If you installed into `~/.local` and `~/.local/bin` isn't
-  on your `PATH`, add it in your login shell's profile, then log out and back in.
+- **The app doesn't find `kamui`, or uses the wrong one.** Settings shows the
+  one it runs. Press **Find automatically** if you chose one before, then
+  [check your `PATH`](install.md#check-your-path).
 - **The app reports a controller from another build.** Two `kamui` installs
   are taking turns. Keep one; see
   [replacing another install](install.md#replacing-another-install).
@@ -93,4 +129,7 @@ background controller, which ends its other sessions.
   [prerequisites](install.md#prerequisites).
 - **Open does nothing.** The app opens links with `xdg-open`, from the
   `xdg-utils` package.
+- **Choose… shows an error instead of a file picker.** Install
+  `xdg-desktop-portal` and a backend with a file picker, such as
+  `xdg-desktop-portal-gtk`.
 - **There is no tray icon.** See [the system tray](#the-system-tray).

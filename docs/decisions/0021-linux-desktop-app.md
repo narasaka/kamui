@@ -36,11 +36,13 @@ ADR 0017 pins it.
 
 The window does everything. Where a tray exists, the app adds an icon with a
 short menu, and closing the window leaves the app in the tray. Without a tray,
-the app is an ordinary window. No feature may exist only in the tray.
+the app is an ordinary window, and closing it quits the app, so it never runs
+where nobody can reach it. No feature may exist only in the tray.
 
 Preferences follow XDG directories, and opening at login is an XDG autostart
-entry. As on macOS, quitting the app leaves sessions to the controller
-(ADR 0003).
+entry that starts the app in the tray. If no tray appears within 15 seconds, the
+app shows its window. As on macOS, quitting the app leaves sessions to the
+controller (ADR 0003).
 
 ### Installing
 
@@ -49,8 +51,10 @@ The app and CLI install together under one prefix:
 - `bin/kamui` and `bin/kamui-app`;
 - `share/applications`, `share/icons`, and `share/licenses`.
 
-The app runs the `kamui` on `PATH` rather than carrying a hidden second copy,
-so the app and the terminal share one build and one controller (ADR 0007).
+The app runs the `kamui` on `PATH`, so the app and the terminal share one build
+and one controller (ADR 0007). It falls back to the common install directories,
+then to the `kamui` beside `kamui-app`. A `kamui` chosen in Settings replaces
+that search and never falls back.
 
 `make install-linux-app` builds from source into `PREFIX`, `~/.local` by
 default, and needs no root. `make linux-app VERSION=X.Y.Z` builds
@@ -74,11 +78,12 @@ Linux users get the app without a terminal workflow, and one code base serves
 both systems, so a change to the window needs checking on both.
 
 The archives are built on Ubuntu 24.04, so they need glibc 2.39 or later. On an
-older system, or for a release without an archive, installing the app means
-building it with Go and Rust. The archives aren't signed; their checksums only
-show that a download matches its release. Someone who already has a `kamui` from
-Homebrew or `go install` has to remove it first, or the two builds replace each
-other's controller; the install guide says so.
+older glibc system, or for a release without an archive, installing the app means
+building it with Go and Rust. Systems without glibc get only the CLI. The
+archives aren't signed; their checksums only show that a download matches its
+release. Someone who already has a `kamui` from Homebrew or `go install` has to
+remove it first, or the two builds replace each other's controller; the install
+guide says so.
 
 Linux users don't hear about new versions from the app.
 

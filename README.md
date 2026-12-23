@@ -85,7 +85,7 @@ cd kamui/packaging/arch
 makepkg -si
 ```
 
-On other distributions, install the
+On other glibc-based distributions, on AMD64 or ARM64, install the
 [prerequisites](docs/install.md#prerequisites), including Go and Rust, and build
 into `~/.local`:
 
@@ -105,7 +105,7 @@ brew install narasaka/tap/kamui-cli
 go install github.com/narasaka/kamui/cmd/kamui@latest
 ```
 
-[Releases](https://github.com/narasaka/kamui/releases) also have CLI binaries.
+Releases also have [CLI binaries](docs/install.md#linux-cli-only).
 
 ### Requirements
 
