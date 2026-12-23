@@ -1,6 +1,7 @@
 # The menu bar app
 
-Kamui's menu bar app runs on macOS 13 or later.
+Kamui's menu bar app runs on macOS 13 or later. On Linux, use
+[the Linux app](linux-app.md).
 
 ```sh
 brew install narasaka/tap/kamui

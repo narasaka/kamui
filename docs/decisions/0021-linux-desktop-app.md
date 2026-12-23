@@ -1,0 +1,81 @@
+# ADR 0021: Ship the desktop app on Linux as a window with an optional tray
+
+- Status: accepted
+- Date: 2026-12-22
+- Supersedes in part: ADR 0012
+- Amends: ADR 0008, ADR 0016
+
+## Context
+
+Linux runs Kamui's CLI (ADR 0008) but had no app: ADR 0012 ruled one out. The
+app is now a Rust crate drawn with Rune (ADR 0016), and Rune runs on Wayland
+and X11. Its `core/` and `ui/` hold nothing specific to macOS; only `mac/`
+does.
+
+Three things that the macOS app relies on don't carry over:
+
+- A menu bar. Linux trays speak StatusNotifierItem over D-Bus. KDE Plasma and
+  many bars show them, GNOME needs an extension, and some desktops have none.
+- An app bundle. Linux separates executables, launcher entries, and icons into
+  the directories of an install prefix.
+- A signed archive the app can replace itself with (ADR 0017). On Linux, a
+  package manager or the user owns the installed files.
+
+## Decision
+
+### One crate, two hosts
+
+The crate moves from `macos/` to `desktop/`. The Linux app shares the window,
+SSH prompts, port controls, onboarding, and settings with the macOS app, and
+keeps ADR 0015's contract: it drives `kamui` through `status --json`, `mirror
+--json-prompts`, and `stop`, never the controller socket. Its application ID is
+`dev.narasaka.kamui`. The macOS bundle identifier doesn't change, because
+ADR 0017 pins it.
+
+### The window comes first
+
+The window does everything. Where a tray exists, the app adds an icon with a
+short menu, and closing the window leaves the app in the tray. Without a tray,
+the app is an ordinary window. No feature may exist only in the tray.
+
+Preferences follow XDG directories, and opening at login is an XDG autostart
+entry. As on macOS, quitting the app leaves sessions to the controller
+(ADR 0003).
+
+### Installing
+
+The app and CLI install together under one prefix:
+
+- `bin/kamui` and `bin/kamui-app`;
+- `share/applications` and `share/icons`.
+
+The app runs the `kamui` on `PATH` rather than carrying a hidden second copy,
+so the app and the terminal share one build and one controller (ADR 0007).
+
+`make install-linux-app` builds from source into `PREFIX`, `~/.local` by
+default, and needs no root. `make linux-app VERSION=X.Y.Z` builds
+`Kamui_X.Y.Z_linux_ARCH.tar.gz` with the same layout. `packaging/arch/` holds a
+recipe for Arch Linux, which nothing uploads to the AUR.
+
+The Linux CLI stays available alone through `kamui-cli`, `go install`, and the
+release binaries, with no desktop dependencies.
+
+### Updating
+
+The Linux app never replaces its own files. Users update the way they
+installed.
+
+## Consequences
+
+Linux users get the app without a terminal workflow, and one code base serves
+both systems, so a change to the window needs checking on both.
+
+Until a release carries the archive, installing the app means building it with
+Go and Rust. Someone who already has a `kamui` from Homebrew or `go install`
+has to remove it first, or the two builds replace each other's controller; the
+install guide says so.
+
+Linux users don't hear about new versions from the app.
+
+Flatpak, AppImage, and Snap remain unsupported. The app runs the user's OpenSSH
+and shares a controller with the terminal, which a sandbox would block.

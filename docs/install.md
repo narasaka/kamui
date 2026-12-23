@@ -6,24 +6,13 @@ browser. An SSH destination needs an SSH server with TCP forwarding. The
 default mirroring workflow also needs `ss`, `lsof`, or `netstat` on the
 destination.
 
-## Go installation
+| | macOS | Linux |
+| --- | --- | --- |
+| App and CLI | [Homebrew](#homebrew-installation) | [From source](#linux-app-and-cli) |
+| CLI only | [Homebrew](#homebrew-installation) or [Go](#go-installation) | [Homebrew, Go, or a binary](#linux-cli-only) |
 
-With the Go toolchain installed, this is the platform-neutral installation
-path:
-
-```sh
-go install github.com/narasaka/kamui/cmd/kamui@latest
-```
-
-The command installs `kamui` into `$GOBIN`, or into `$(go env GOPATH)/bin` when
-`GOBIN` is unset. Ensure that directory is on `PATH`, then verify the install:
-
-```sh
-kamui --version
-```
-
-Run the same `go install` command to upgrade. To uninstall this installation,
-remove the `kamui` executable from the Go binary directory.
+The app and the CLI control the same sessions. Install the app if you want a
+window for them; everything also works from the CLI alone.
 
 ## Homebrew installation
 
@@ -100,9 +89,188 @@ brew install narasaka/tap/kamui       # or: brew install narasaka/tap/kamui-cli
 Afterwards, `kamui --version` reports the new release. With the cask,
 `readlink "$(command -v kamui)"` points inside `Kamui.app`.
 
+## Linux app and CLI
+
+This installs [the Linux app](linux-app.md) and the `kamui` command together,
+for your user. No release or package repository carries the app yet, so build
+it from source.
+
+### Prerequisites
+
+To run Kamui, you need:
+
+- a Wayland or X11 desktop and a Vulkan driver;
+- OpenSSH 8.4 or later;
+- `libxkbcommon-x11` and `xdg-utils`.
+
+To build it, you also need Git, Make, a C compiler, `pkg-config`, the
+`libxkbcommon` and `wayland-client` development files,
+[Go](https://go.dev/dl/) 1.26.2 or later, and [rustup](https://rustup.rs),
+which fetches the Rust toolchain the repository pins.
+
+Install everything except Go, rustup, and your GPU's Vulkan driver with:
+
+```sh
+# Arch
+sudo pacman -S --needed base-devel git openssh \
+  libxkbcommon libxkbcommon-x11 wayland xdg-utils
+
+# Debian or Ubuntu
+sudo apt install build-essential git openssh-client pkg-config \
+  libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev xdg-utils
+
+# Fedora
+sudo dnf install gcc make git openssh-clients pkgconf-pkg-config \
+  libxkbcommon-devel libxkbcommon-x11 wayland-devel xdg-utils
+```
+
+Most desktops already have a Vulkan driver. If yours doesn't, Mesa's covers
+AMD and Intel GPUs: `vulkan-radeon` or `vulkan-intel` on Arch,
+`mesa-vulkan-drivers` on Debian, Ubuntu, and Fedora.
+
+### Install
+
+```sh
+git clone https://github.com/narasaka/kamui
+cd kamui
+make install-linux-app
+```
+
+This installs into `~/.local`:
+
+```text
+~/.local/bin/kamui          the CLI
+~/.local/bin/kamui-app      the app
+~/.local/share/applications the launcher entry
+~/.local/share/icons        the icon
+```
+
+`~/.local/bin` must be on your `PATH`. Check that your shell finds this
+`kamui`, then open **Kamui** from your application launcher:
+
+```sh
+command -v kamui
+kamui --version
+```
+
+To install somewhere else, pass a directory you can write to, such as
+`make install-linux-app PREFIX="$HOME/apps/kamui"`. Its `bin` must then be on
+your `PATH`, and its `share` in `XDG_DATA_DIRS` for the launcher to list
+Kamui.
+
+### Replacing another install
+
+Keep one `kamui`. Two different builds replace each other's background
+controller, which drops sessions. If you installed the CLI another way, remove
+it before installing the app:
+
+```sh
+kamui stop --all
+brew uninstall kamui-cli          # if you used Homebrew
+rm "$(go env GOPATH)/bin/kamui"   # if you used go install
+```
+
+### From a release archive
+
+A release that includes the Linux app has a
+`Kamui_VERSION_linux_amd64.tar.gz` and a `Kamui_VERSION_linux_arm64.tar.gz` on
+the [releases page](https://github.com/narasaka/kamui/releases). v0.1.1 and
+earlier don't have one. The lowercase `kamui_VERSION_linux_ARCH` files are
+[the CLI alone](#linux-cli-only).
+
+The archive holds the same `bin` and `share` as the source install, so with
+the runtime prerequisites in place, unpack it into `~/.local`:
+
+```sh
+mkdir -p ~/.local
+tar -xzf Kamui_VERSION_linux_amd64.tar.gz -C ~/.local
+```
+
+### Update
+
+The app doesn't update itself. In your clone, pull and install again:
+
+```sh
+git pull
+make install-linux-app
+```
+
+If you used a release archive, unpack the new one over the old one. Then quit
+Kamui and open it again. The next connection replaces the old background
+controller, so start any other sessions again.
+
+### Uninstall
+
+Turn off **Open at login** in Kamui's Settings and quit the app. Then stop
+your sessions and remove what was installed:
+
+```sh
+kamui stop --all
+rm -f ~/.local/bin/kamui ~/.local/bin/kamui-app
+rm -f ~/.local/share/applications/dev.narasaka.kamui.desktop
+find ~/.local/share/icons -name 'dev.narasaka.kamui*' -delete
+```
+
+This keeps your configuration and state; see [user data](#user-data).
+
+## Linux CLI only
+
+The CLI has no desktop requirements, so it also suits a server or a machine
+you only reach over SSH. Pick one of these.
+
+With [Homebrew](https://brew.sh), which builds the latest release and upgrades
+it with `brew upgrade`:
+
+```sh
+brew install narasaka/tap/kamui-cli
+```
+
+With Go:
+
+```sh
+go install github.com/narasaka/kamui/cmd/kamui@latest
+```
+
+Or with a binary from the
+[releases page](https://github.com/narasaka/kamui/releases), checked against
+the release's checksums. Set `version` to the release you want:
+
+```sh
+version=0.1.1
+arch=amd64   # or arm64
+base="https://github.com/narasaka/kamui/releases/download/v$version"
+curl -fLO "$base/kamui_${version}_linux_$arch"
+curl -fLO "$base/checksums.txt"
+sha256sum --check --ignore-missing checksums.txt
+install -Dm755 "kamui_${version}_linux_$arch" ~/.local/bin/kamui
+```
+
+Update a binary by repeating those steps with a newer version. To uninstall
+it, run `kamui stop --all` and delete `~/.local/bin/kamui`. For the other two,
+see [Homebrew](#homebrew-installation) and [Go](#go-installation).
+
+## Go installation
+
+With the Go toolchain installed, this is the platform-neutral installation
+path:
+
+```sh
+go install github.com/narasaka/kamui/cmd/kamui@latest
+```
+
+The command installs `kamui` into `$GOBIN`, or into `$(go env GOPATH)/bin` when
+`GOBIN` is unset. Ensure that directory is on `PATH`, then verify the install:
+
+```sh
+kamui --version
+```
+
+Run the same `go install` command to upgrade. To uninstall this installation,
+remove the `kamui` executable from the Go binary directory.
+
 ## Building the menu bar app
 
-To build the app from source, run `make macos-app` with Go and
+To build the macOS app from source, run `make macos-app` with Go and
 [rustup](https://rustup.rs) installed; `desktop/rust-toolchain.toml` picks the
 Rust toolchain. It writes an ad-hoc-signed universal `dist/Kamui.app` with
 `kamui` in `Contents/Helpers`. Set `KAMUI_APP_ARCHS=arm64` to build the app for
@@ -115,6 +283,7 @@ Kamui uses these default paths:
 ```text
 macOS: ~/Library/Application Support/kamui
 Linux configuration: $XDG_CONFIG_HOME/kamui (default: ~/.config/kamui)
+Linux app preferences: under $XDG_CONFIG_HOME (default: ~/.config)
 Linux state and profiles: $XDG_STATE_HOME/kamui (default: ~/.local/state/kamui)
 Linux controller runtime: $XDG_RUNTIME_DIR/kamui
 ```
@@ -185,6 +354,11 @@ KAMUI_BUILD_COMMIT=$(git rev-parse HEAD) \
 KAMUI_BUILD_DATE=2026-09-11T00:00:00Z \
 make package VERSION=0.0.1
 ```
+
+`make linux-app VERSION=0.0.1` builds the Linux app's archive,
+`dist/Kamui_0.0.1_linux_amd64.tar.gz` or `_arm64.tar.gz` for the machine it
+runs on. `packaging/arch/` holds a recipe for Arch Linux. Kamui isn't published
+to the AUR.
 
 The Go binaries use `-trimpath`, omit VCS stamping, and clear the Go build ID.
 Identical source, Go toolchain, version, commit, and date inputs produce
