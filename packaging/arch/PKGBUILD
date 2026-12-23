@@ -52,8 +52,11 @@ build() {
   # installed here would end up in this package.
   rm -rf "${srcdir}/files"
   cd kamui
-  # 0.0.0 marks a development build, which leaves updates to pacman.
-  RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true GOFLAGS="-mod=readonly -modcacherw" \
+  # 0.0.0 only marks a development build: the app never updates itself on Linux.
+  # This PATH keeps the script from asking you to put the staging folder on
+  # yours; pacman installs the programs in /usr/bin.
+  PATH="${srcdir}/files/bin:${PATH}" \
+    RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true GOFLAGS="-mod=readonly -modcacherw" \
     scripts/build-linux-app.sh 0.0.0 --install "${srcdir}/files"
 }
 

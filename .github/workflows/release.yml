@@ -97,7 +97,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libwayland-dev libxkbcommon-dev
-      # rustup installs the toolchain in desktop/rust-toolchain.toml.
+      - name: Install Rust toolchain
+        working-directory: desktop
+        run: rustup toolchain install
       - name: Check desktop app
         run: make check-linux-app
       - name: Build desktop app archive

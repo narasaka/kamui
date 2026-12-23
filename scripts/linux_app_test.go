@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -165,53 +166,76 @@ func TestLinuxDesktopEntryMatchesInstalledFiles(t *testing.T) {
 
 // The AUR reads .SRCINFO, not PKGBUILD.
 func TestArchRecipeMatchesItsSourceInfo(t *testing.T) {
+	want := withoutPackageVersion(readRepositoryFile(t, "packaging", "arch", ".SRCINFO"))
+	recipe := readRepositoryFile(t, "packaging", "arch", "PKGBUILD")
+	if sourceInfo := archSourceInfo(t, recipe); withoutPackageVersion(sourceInfo) != want {
+		t.Errorf("packaging/arch/.SRCINFO is stale; run `makepkg --printsrcinfo > .SRCINFO` there. It should be:\n%s", sourceInfo)
+	}
+
+	for _, test := range []struct {
+		name, line, replacement string
+		matches                 bool
+	}{
+		{"version that makepkg wrote", `(?m)^pkgver=.*$`, "pkgver=9.8.7.r6.gabcdef0", true},
+		{"release", `(?m)^pkgrel=.*$`, "pkgrel=99", false},
+		{"dependency", `(?m)^  openssh$`, "  openssh\n  unlisted", false},
+	} {
+		line := regexp.MustCompile(test.line)
+		if !line.MatchString(recipe) {
+			t.Fatalf("PKGBUILD has no line for the %s case", test.name)
+		}
+		sourceInfo := archSourceInfo(t, line.ReplaceAllString(recipe, test.replacement))
+		if matches := withoutPackageVersion(sourceInfo) == want; matches != test.matches {
+			t.Errorf("PKGBUILD with a different %s matches .SRCINFO: %t, want %t", test.name, matches, test.matches)
+		}
+	}
+}
+
+func archSourceInfo(t *testing.T, recipe string) string {
+	t.Helper()
 	if _, err := exec.LookPath("makepkg"); err != nil {
 		t.Skip("makepkg is not installed")
 	}
-	recipe := t.TempDir()
-	writeFile(t, filepath.Join(recipe, "PKGBUILD"), readRepositoryFile(t, "packaging", "arch", "PKGBUILD"))
+	directory := t.TempDir()
+	writeFile(t, filepath.Join(directory, "PKGBUILD"), recipe)
 	command := exec.Command("makepkg", "--printsrcinfo")
-	command.Dir = recipe
+	command.Dir = directory
 	output, err := command.Output()
 	if err != nil {
 		t.Fatalf("makepkg --printsrcinfo: %v", err)
 	}
-	if string(output) != readRepositoryFile(t, "packaging", "arch", ".SRCINFO") {
-		t.Errorf("packaging/arch/.SRCINFO is stale; run `makepkg --printsrcinfo > .SRCINFO` there. It should be:\n%s", output)
-	}
+	return string(output)
+}
+
+// Building the package rewrites pkgver in the checkout's PKGBUILD, but not in
+// its .SRCINFO.
+func withoutPackageVersion(sourceInfo string) string {
+	return regexp.MustCompile(`(?m)^\tpkgver = .*\n`).ReplaceAllString(sourceInfo, "")
 }
 
 // makepkg keeps its source folder between builds, so a file that the app no
 // longer installs must not reach the next package from there.
 func TestArchRecipePackagesOnlyTheLatestBuild(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the Arch recipe runs only on Linux")
+	source, environment := linuxAppSource(t)
+	sourceDirectory, packaged := filepath.Dir(source), t.TempDir()
+	obsolete := filepath.Join(sourceDirectory, "files", "bin", "obsolete")
+	if err := os.MkdirAll(filepath.Dir(obsolete), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	root := t.TempDir()
-	source, packaged := filepath.Join(root, "src"), filepath.Join(root, "pkg")
-	for _, directory := range []string{
-		filepath.Join(source, "files", "bin"),
-		filepath.Join(source, "kamui", "scripts"),
-		packaged,
-	} {
-		if err := os.MkdirAll(directory, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeFile(t, filepath.Join(source, "files", "bin", "obsolete"), "older build")
-	writeExecutable(t, filepath.Join(source, "kamui", "scripts", "build-linux-app.sh"), `#!/bin/sh
-set -eu
-[ "$2" = --install ]
-mkdir -p "$3/bin" "$3/share/licenses/kamui"
-touch "$3/bin/kamui" "$3/share/licenses/kamui/LICENSE"
-`)
+	writeFile(t, obsolete, "older build")
 
 	// makepkg runs each function from srcdir with these variables set.
 	recipe := filepath.Join(filepath.Dir(mustGetwd(t)), "packaging", "arch", "PKGBUILD")
 	command := exec.Command("bash", "-euc", `source "$1"; (cd "$srcdir" && build); (cd "$srcdir" && package)`, "bash", recipe)
-	command.Env = append(os.Environ(), "CARCH=x86_64", "srcdir="+source, "pkgdir="+packaged)
-	if output, err := command.CombinedOutput(); err != nil {
+	command.Env = append(environment, "CARCH=x86_64", "srcdir="+sourceDirectory, "pkgdir="+packaged,
+		"PATH="+filepath.Join(source, "tools")+":"+os.Getenv("PATH"))
+	output, err := command.CombinedOutput()
+	if err != nil {
 		t.Fatalf("build and package: %v: %s", err, output)
+	}
+	// The staging folder is not where pacman installs the programs.
+	if strings.Contains(string(output), "note:") {
+		t.Errorf("build asked for its staging folder on PATH:\n%s", output)
 	}
 	var files []string
 	if err := filepath.WalkDir(packaged, func(path string, entry os.DirEntry, err error) error {
@@ -223,15 +247,38 @@ touch "$3/bin/kamui" "$3/share/licenses/kamui/LICENSE"
 	}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"usr/bin/kamui", "usr/share/licenses/kamui-git/LICENSE"}
+	var want []string
+	for _, name := range linuxAppFiles {
+		want = append(want, "usr/"+strings.Replace(name, "share/licenses/kamui/", "share/licenses/kamui-git/", 1))
+	}
+	slices.Sort(files)
+	slices.Sort(want)
 	if !slices.Equal(files, want) {
 		t.Errorf("package holds %q, want %q", files, want)
 	}
 }
 
-// Runs the script with a stand-in for cargo: the real app takes minutes to
-// build, which CI's linux-app job does.
 func runBuildLinuxApp(t *testing.T, environment []string, arguments ...string) ([]byte, error) {
+	t.Helper()
+	source, buildEnvironment := linuxAppSource(t)
+	command := exec.Command(filepath.Join(source, "scripts", "build-linux-app.sh"), arguments...)
+	command.Dir = source
+	command.Env = append(buildEnvironment, environment...)
+	path := os.Getenv("PATH")
+	for _, variable := range environment {
+		if value, found := strings.CutPrefix(variable, "PATH="); found {
+			path = value
+		}
+	}
+	command.Env = append(command.Env, "PATH="+filepath.Join(source, "tools")+":"+path)
+	return command.CombinedOutput()
+}
+
+// linuxAppSource returns a copy of the build script and its inputs, and the
+// environment to run it in. The copy's tools folder, which belongs first on
+// PATH, has a stand-in for cargo: the real app takes minutes to build, which
+// CI's linux-app job does.
+func linuxAppSource(t *testing.T) (source string, environment []string) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the Linux app builds only on Linux")
@@ -240,7 +287,7 @@ func runBuildLinuxApp(t *testing.T, environment []string, arguments ...string) (
 	// repository's desktop/target. packaging/arch is not one of them, and can
 	// hold gigabytes of makepkg output.
 	repositoryRoot := filepath.Dir(mustGetwd(t))
-	source := filepath.Join(t.TempDir(), "kamui")
+	source = filepath.Join(t.TempDir(), "kamui")
 	for _, directory := range []string{"cmd", "internal", filepath.Join("packaging", "linux"), filepath.Join("assets", "brand")} {
 		if err := os.CopyFS(filepath.Join(source, directory), os.DirFS(filepath.Join(repositoryRoot, directory))); err != nil {
 			t.Fatal(err)
@@ -254,8 +301,7 @@ func runBuildLinuxApp(t *testing.T, environment []string, arguments ...string) (
 	for _, name := range []string{"go.mod", "go.sum", "LICENSE"} {
 		writeFile(t, filepath.Join(source, name), readRepositoryFile(t, name))
 	}
-	script := filepath.Join(source, "scripts", "build-linux-app.sh")
-	writeExecutable(t, script, readRepositoryFile(t, "scripts", "build-linux-app.sh"))
+	writeExecutable(t, filepath.Join(source, "scripts", "build-linux-app.sh"), readRepositoryFile(t, "scripts", "build-linux-app.sh"))
 	writeExecutable(t, filepath.Join(source, "tools", "cargo"), `#!/bin/sh
 set -eu
 [ "$(basename "$PWD")" = desktop ]
@@ -277,24 +323,13 @@ printf '#!/bin/sh\necho "kamui-app %s"\n' "$KAMUI_APP_VERSION" > "$directory/$ta
 	}
 	moduleCache, buildCache, _ := strings.Cut(strings.TrimSpace(string(caches)), "\n")
 
-	command := exec.Command(script, arguments...)
-	command.Dir = source
-	command.Env = append(os.Environ(),
+	return source, append(os.Environ(),
 		"GOMODCACHE="+moduleCache,
 		"GOCACHE="+buildCache,
 		"KAMUI_BUILD_COMMIT="+tapTestCommit,
 		"KAMUI_BUILD_DATE="+tapTestBuildDate,
 		"SOURCE_DATE_EPOCH=1700000000",
 	)
-	command.Env = append(command.Env, environment...)
-	path := os.Getenv("PATH")
-	for _, variable := range environment {
-		if value, found := strings.CutPrefix(variable, "PATH="); found {
-			path = value
-		}
-	}
-	command.Env = append(command.Env, "PATH="+filepath.Join(source, "tools")+":"+path)
-	return command.CombinedOutput()
 }
 
 func checkLinuxAppVersions(t *testing.T, prefix string) {

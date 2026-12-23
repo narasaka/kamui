@@ -81,6 +81,10 @@ func TestReleaseWorkflowPublishesChecksummedLinuxAppArchives(t *testing.T) {
 			t.Errorf("linux-app job lacks %q", want)
 		}
 	}
+	toolchain := strings.Index(linux, "        working-directory: desktop\n        run: rustup toolchain install\n")
+	if toolchain < 0 || toolchain > strings.Index(linux, "run: make check-linux-app") {
+		t.Error("linux-app job does not install desktop/rust-toolchain.toml's toolchain before using it")
+	}
 	if !strings.Contains(release, "    needs: [validate, linux-app]\n") {
 		t.Error("release job does not wait for the Linux archives")
 	}
