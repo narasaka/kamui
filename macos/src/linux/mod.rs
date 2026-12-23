@@ -5,7 +5,8 @@
 //! Opening Kamui shows its window; `--background`, which opening at login
 //! uses, starts in the tray. Closing the window leaves Kamui in the tray
 //! when the desktop shows one and quits it otherwise, so it never runs
-//! where nobody can reach it. Messages and prompts bring the window forward,
+//! where nobody can reach it; when the tray goes and stays away, the window
+//! comes back. Messages and prompts bring the window forward,
 //! since Linux has no toast that every desktop draws. Quitting leaves
 //! sessions running, because they live in kamui's controller.
 
@@ -17,7 +18,10 @@ mod tray;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::fs::{DirBuilder, File, Permissions};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,15 +45,16 @@ pub const APP_ID: &str = "dev.narasaka.kamui";
 
 /// How often to look for a tray, which a bar that restarts takes away.
 const TRAY_INTERVAL: Duration = Duration::from_secs(2);
-/// How long a start at login waits for the desktop's tray before it shows
-/// the window instead.
+/// How long Kamui waits for a tray, at login or while a bar restarts, before
+/// it shows the window instead.
 const TRAY_PATIENCE: Duration = Duration::from_secs(15);
 
 /// How long a compositor gets to focus the window it was asked to.
 const FOCUS_PATIENCE: Duration = Duration::from_millis(250);
 
-/// Launcher tokens are for Kamui's own window, once.
 const ACTIVATION: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
+/// An open connection to the compositor, by its descriptor.
+const WAYLAND_SOCKET: &str = "WAYLAND_SOCKET";
 
 const USAGE: &str = "Kamui, a window for the kamui command-line tool.
 
@@ -129,7 +134,7 @@ impl Backend for LinuxBackend {
 
     fn show_window(&self) {
         // Asking for a window that has the keyboard would mark it urgent.
-        if !self.window_in_front() {
+        if !self.window_in_front() && !self.quitting.load(Ordering::SeqCst) {
             self.engine.handle.open();
         }
     }
@@ -173,13 +178,13 @@ static REMAPPING: AtomicBool = AtomicBool::new(false);
 /// the keyboard there, so a window left behind is opened anew, which also
 /// brings it to the workspace the user is on. The model keeps everything it
 /// shows.
-fn activate(engine: &Engine, token: Option<String>) {
+fn activate(engine: &Engine, wayland: bool, token: Option<String>) {
     let handle = engine.handle.clone();
     match token {
         Some(token) => handle.activate(token),
         None => handle.open(),
     }
-    if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty()) {
+    if !wayland {
         return;
     }
     std::thread::spawn(move || {
@@ -218,10 +223,33 @@ fn xdg(
     absolute(name).or_else(|| Some(absolute("HOME")?.join(under_home?)))
 }
 
-/// The environment kamui starts with.
+/// Makes `directory` one that only the user can read, whatever it was
+/// before. Fails rather than follow a link, which could point at a directory
+/// that isn't Kamui's, and where the filesystem keeps no permissions.
+fn private_directory(directory: &Path) -> io::Result<()> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)?;
+    let opened = File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(directory)?;
+    let mode = || Ok::<_, io::Error>(opened.metadata()?.permissions().mode() & 0o777);
+    if mode()? != 0o700 {
+        opened.set_permissions(Permissions::from_mode(0o700))?;
+        if mode()? != 0o700 {
+            return Err(io::Error::other("its permissions can't be changed"));
+        }
+    }
+    Ok(())
+}
+
+/// The environment kamui starts with, without what is for Kamui's own window
+/// and works once.
 fn environment(vars: impl Iterator<Item = (OsString, OsString)>) -> HashMap<String, String> {
     vars.filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-        .filter(|(name, _)| !ACTIVATION.contains(&name.as_str()))
+        .filter(|(name, _)| name != WAYLAND_SOCKET && !ACTIVATION.contains(&name.as_str()))
         .collect()
 }
 
@@ -268,12 +296,18 @@ pub fn run() -> ExitCode {
     }
 }
 
+fn on_wayland(var: impl Fn(&str) -> Option<OsString>) -> bool {
+    ["WAYLAND_DISPLAY", WAYLAND_SOCKET]
+        .iter()
+        .any(|name| var(name).is_some_and(|value| !value.is_empty()))
+}
+
 fn start(background: bool) -> Result<(), String> {
     let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    if !["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"]
-        .iter()
-        .any(|name| var(name).is_some())
-    {
+    // Asked now, because connecting takes WAYLAND_SOCKET out of the
+    // environment.
+    let wayland = on_wayland(var);
+    if !wayland && var("DISPLAY").is_none() {
         return Err("there is no Wayland or X11 display to open a window on".into());
     }
     let config = xdg(var, "XDG_CONFIG_HOME", Some(".config")).ok_or("HOME is not set")?;
@@ -304,7 +338,7 @@ fn start(background: bool) -> Result<(), String> {
         &config,
         executable.map(|path| autostart::stable_path(&path, var("PATH").as_deref())),
     );
-    let prefs = Prefs::new(rune::prefs::Prefs::open(APP_ID));
+    let prefs = Prefs::open(&config.join(APP_ID));
 
     rune::set_app_id(APP_ID);
     let mut spec = crate::ui::spec();
@@ -327,9 +361,11 @@ fn start(background: bool) -> Result<(), String> {
     let icon = SharedIcon::default();
     let quitting = Arc::new(AtomicBool::new(false));
     let opener = engine.clone();
-    let _lock = instance.serve(quitting.clone(), move |token| activate(&opener, token));
+    let _lock = instance.serve(quitting.clone(), move |token| {
+        activate(&opener, wayland, token)
+    });
     let failure = Arc::new(Mutex::new(None));
-    watch_desktop(&engine, &icon, &failure, background);
+    watch_desktop(&engine, &icon, &failure, wayland);
 
     let polling = engine.clone();
     let app = app.init(move || {
@@ -343,6 +379,7 @@ fn start(background: bool) -> Result<(), String> {
             focused: Cell::new(false),
             quitting,
         }));
+        m.background = background;
         m.launches_at_login = m.backend.launches_at_login();
         m.bundled = bundled;
         m.executable_override = executable_override;
@@ -365,31 +402,33 @@ fn watch_desktop(
     engine: &Engine,
     icon: &SharedIcon,
     failure: &Arc<Mutex<Option<String>>>,
-    background: bool,
+    wayland: bool,
 ) {
     let (engine, icon, failure) = (engine.clone(), icon.clone(), failure.clone());
     std::thread::spawn(move || {
         let events = engine.clone();
-        match tray::Icon::new(move |event| tray_event(&events, event)) {
+        match tray::Icon::new(move |event| tray_event(&events, wayland, event)) {
             Ok(made) => *icon.lock().unwrap() = Some(made),
             Err(error) => eprintln!("kamui-app: no tray icon: {error}"),
         }
         let has_icon = icon.lock().unwrap().is_some();
         let host = has_icon.then(tray::Host::connect).flatten();
-        let started = Instant::now();
+        let mut absence = Absence::new(Instant::now());
         let mut shown = None;
-        let mut waiting = background;
         loop {
             let present = host.as_ref().is_some_and(tray::Host::present);
             if shown != Some(present) {
                 shown = Some(present);
                 engine.update(move |m, _| m.tray = present);
             }
-            if waiting && (present || started.elapsed() >= TRAY_PATIENCE) {
-                waiting = false;
-                if !present {
-                    engine.update(|m, _| m.backend.show_window());
-                }
+            if absence.lasted(present, Instant::now()) {
+                let handle = engine.handle.clone();
+                engine.update(move |m, _| {
+                    // One that is open stays where the user left it.
+                    if !handle.is_visible() {
+                        m.backend.show_window();
+                    }
+                });
             }
             if let Some(error) = engine.handle.window_error() {
                 // Without a window Kamui can ask nothing and show nothing.
@@ -405,21 +444,50 @@ fn watch_desktop(
     });
 }
 
-fn tray_event(engine: &Engine, event: TrayEvent) {
+/// How long nothing has shown the tray icon. Closing the window without a
+/// tray quits, so a window that is hidden once the wait is over went to a
+/// tray that has gone, or never opened.
+struct Absence {
+    present: bool,
+    /// When the wait is over; None once it was, or while a tray shows.
+    deadline: Option<Instant>,
+}
+
+impl Absence {
+    fn new(now: Instant) -> Self {
+        Self {
+            present: false,
+            deadline: Some(now + TRAY_PATIENCE),
+        }
+    }
+
+    /// Whether the tray has just been gone for too long: once per absence.
+    fn lasted(&mut self, present: bool, now: Instant) -> bool {
+        if present {
+            self.deadline = None;
+        } else if self.present {
+            self.deadline = Some(now + TRAY_PATIENCE);
+        }
+        self.present = present;
+        self.deadline.take_if(|deadline| now >= *deadline).is_some()
+    }
+}
+
+fn tray_event(engine: &Engine, wayland: bool, event: TrayEvent) {
     match event {
-        TrayEvent::Activate { token } => activate(engine, token),
+        TrayEvent::Activate { token } => activate(engine, wayland, token),
         TrayEvent::Menu(id) => {
             let opener = engine.clone();
             engine.update(move |m, tx| {
                 let action = tray::picked(m, &id);
-                // One that left the menu as it was clicked has no action; the
-                // window shows why.
+                // Stop All Sessions has no action once there are none; the
+                // window shows that.
                 let opens = !matches!(action, Some(Action::StopAll | Action::Quit));
                 if let Some(action) = action {
                     menu::pick(m, action, tx);
                 }
                 if opens {
-                    activate(&opener, None);
+                    activate(&opener, wayland, None);
                 }
             });
         }
@@ -456,12 +524,39 @@ mod tests {
             ("PATH", "/bin"),
             ("XDG_ACTIVATION_TOKEN", "t"),
             ("DESKTOP_STARTUP_ID", "s"),
+            ("WAYLAND_SOCKET", "3"),
         ];
         let environment = environment(vars.iter().map(|(k, v)| (k.into(), v.into())));
         assert_eq!(
             environment,
             HashMap::from([("PATH".to_owned(), "/bin".to_owned())])
         );
+    }
+
+    #[test]
+    fn a_connection_the_compositor_opened_is_wayland_too() {
+        assert!(on_wayland(vars(&[("WAYLAND_SOCKET", "3")])));
+        assert!(on_wayland(vars(&[("WAYLAND_DISPLAY", "wayland-1")])));
+        assert!(!on_wayland(vars(&[
+            ("WAYLAND_DISPLAY", ""),
+            ("DISPLAY", ":0")
+        ])));
+    }
+
+    #[test]
+    fn the_window_shows_once_for_a_tray_that_stays_away() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut absence = Absence::new(start);
+        assert!(!absence.lasted(false, at(14)), "it may still start");
+        assert!(!absence.lasted(true, at(16)));
+        assert!(!absence.lasted(false, at(60)), "the bar restarts");
+        assert!(!absence.lasted(true, at(74)));
+        assert!(!absence.lasted(false, at(80)));
+        assert!(!absence.lasted(false, at(94)));
+        assert!(absence.lasted(false, at(95)));
+        assert!(!absence.lasted(false, at(97)), "only once");
+        assert!(Absence::new(start).lasted(false, at(15)), "at login");
     }
 
     #[test]

@@ -2089,38 +2089,85 @@ fn linux_settings_do_what_the_mac_menu_does() {
     assert_eq!(recorder.calls(), ["recents "]);
 }
 
+/// What each position in the tray's menu does.
+fn tray_actions(m: &Model) -> Vec<Option<Action>> {
+    menu::flat_items(m)
+        .into_iter()
+        .map(|item| match item {
+            Item::Action { action, .. } => Some(action),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The tray menu's line on the sessions.
+fn tray_status(m: &Model) -> String {
+    titles(&menu::flat_items(m))[1].clone()
+}
+
 #[test]
-fn the_tray_menu_is_flat_and_opens_the_window_on_a_session() {
-    let (mut m, recorder) = on_linux(true);
-    let items = menu::flat_items(&m);
+fn a_position_in_the_tray_menu_never_changes_its_action() {
+    let (mut m, _) = on_linux(true);
+    let actions = tray_actions(&m);
     assert_eq!(
-        titles(&items),
+        titles(&menu::flat_items(&m)),
         [
             "Open Kamui…",
+            "2 Sessions — Needs Attention",
             "Connect…",
             "Stop All Sessions",
-            "reyna — Connected, 3 Ports",
-            "lab — Authentication required",
             "Settings…",
             "Quit Kamui",
         ]
     );
-    let mut tx = rune::Tx::default();
-    menu::pick(&mut m, Action::ShowSession("lab".into()), &mut tx);
-    assert_eq!(m.page, Page::Session("lab".into()));
-    assert_eq!(recorder.calls(), ["show"]);
+    m.sessions.truncate(1);
+    assert_eq!(tray_status(&m), "reyna — Connected, 3 Ports");
+    assert_eq!(tray_actions(&m), actions);
+
+    m.pending.insert("pi".into());
+    assert_eq!(tray_status(&m), "2 Sessions — Connecting");
+    ask(&mut m, "pi", PromptKind::Secret);
+    assert_eq!(tray_status(&m), "Answer pi's SSH Prompt…");
+    assert_eq!(menu::summary(&m), "Kamui: pi is waiting for an answer");
+    assert_eq!(tray_actions(&m), actions);
+
+    m.prompts.clear();
+    m.problem = Some("kamui was not found".into());
+    assert_eq!(tray_status(&m), "kamui was not found");
+    assert_eq!(tray_actions(&m), actions);
+
+    m.problem = None;
+    m.pending.clear();
+    m.sessions.clear();
+    assert_eq!(tray_status(&m), "No Active Sessions");
+    assert_eq!(tray_actions(&m), actions);
 }
 
 #[test]
-fn a_waiting_prompt_shows_in_the_tray_without_moving_stop_all() {
-    let (mut m, _) = on_linux(true);
-    let quiet = titles(&menu::flat_items(&m));
-    assert_eq!(menu::summary(&m), "Kamui: needs attention");
-    m.pending.insert("pi".into());
-    ask(&mut m, "pi", PromptKind::Secret);
-    let asking = titles(&menu::flat_items(&m));
-    assert_eq!(quiet[..3], asking[..3]);
-    assert_eq!(asking[3], "Answer pi's SSH Prompt…");
-    assert!(asking.contains(&"pi — Connecting".to_owned()));
-    assert_eq!(menu::summary(&m), "Kamui: pi is waiting for an answer");
+fn the_tray_opens_the_sessions_on_the_one_that_needs_the_user() {
+    let (mut m, recorder) = on_linux(true);
+    let mut tx = rune::Tx::default();
+    menu::pick(&mut m, Action::ShowSessions, &mut tx);
+    assert_eq!(m.page, Page::Session("lab".into()));
+    m.sessions.truncate(1);
+    m.page = Page::Settings;
+    menu::pick(&mut m, Action::ShowSessions, &mut tx);
+    assert_eq!(m.page, Page::Session("reyna".into()));
+    m.sessions.clear();
+    m.page = Page::Settings;
+    menu::pick(&mut m, Action::ShowSessions, &mut tx);
+    assert_eq!(m.page, Page::Connect);
+    assert_eq!(recorder.calls(), ["show", "show", "show"]);
+}
+
+#[test]
+fn setup_waits_for_the_window_when_kamui_started_in_the_background() {
+    for (background, calls) in [(true, &[][..]), (false, &["show"][..])] {
+        let (mut m, recorder) = on_linux(true);
+        m.sessions.clear();
+        m.background = background;
+        assert!(!m.decide_first_run(false, true));
+        assert!(m.tour.is_some());
+        assert_eq!(recorder.calls(), calls);
+    }
 }

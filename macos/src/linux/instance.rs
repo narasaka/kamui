@@ -4,12 +4,13 @@
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+use super::private_directory;
 
 /// How long opening Kamui again waits for one that starts, quits or hangs.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -46,13 +47,8 @@ pub fn launch(directory: &Path, start: Start) -> io::Result<Launch> {
 }
 
 fn launch_within(directory: &Path, start: Start, patience: Duration) -> io::Result<Launch> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(directory)?;
-    // Another user must not be able to reach the socket, whatever the
-    // directory was before.
-    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))?;
+    // Another user must not be able to reach the socket.
+    private_directory(directory)?;
     let socket = directory.join("app.sock");
     let lock = File::options()
         .create(true)
@@ -149,6 +145,7 @@ fn answer(mut stream: UnixStream, open: &impl Fn(Option<String>)) -> io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
 
     type Opened = Arc<Mutex<Vec<Option<String>>>>;

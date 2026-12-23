@@ -57,13 +57,13 @@ impl Icon {
     }
 }
 
-/// The action's own form names it, so a click finds the item it was for in
-/// a menu that has changed since, or finds nothing.
+/// The action's own form names it. The bus names an item only by its
+/// position, which [`menu::flat_items`] keeps to one action.
 fn id(action: &Action) -> String {
     format!("{action:?}")
 }
 
-/// What a picked item does now; None when it has left the menu.
+/// What a picked item does now; None when it is disabled.
 pub fn picked(m: &Model, picked: &str) -> Option<Action> {
     menu::flat_items(m).into_iter().find_map(|item| match item {
         Item::Action {
@@ -164,11 +164,10 @@ mod tests {
     #[test]
     fn a_click_means_what_was_clicked_or_nothing() {
         let mut m = scenes::fixture();
-        let show = id(&Action::ShowSession("lab".into()));
-        assert_eq!(picked(&m, &show), Some(Action::ShowSession("lab".into())));
+        let settings = id(&Action::Settings);
         assert_eq!(picked(&m, &id(&Action::StopAll)), Some(Action::StopAll));
         m.sessions.clear();
-        assert_eq!(picked(&m, &show), None, "that session is gone");
+        assert_eq!(picked(&m, &settings), Some(Action::Settings));
         assert_eq!(picked(&m, &id(&Action::StopAll)), None, "nothing to stop");
         assert_eq!(picked(&m, "label"), None);
     }
@@ -176,6 +175,7 @@ mod tests {
     #[test]
     fn underscores_in_hosts_are_not_access_keys() {
         let mut m = scenes::fixture();
+        m.sessions.truncate(1);
         m.sessions[0].destination = "work_box".into();
         let shown = Shown::of(&m);
         let labelled = |text: &str| {

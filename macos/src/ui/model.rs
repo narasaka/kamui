@@ -233,6 +233,9 @@ pub struct Model {
     pub loaded: bool,
     /// Whether this launch has decided if it needs first-run setup.
     pub first_run_decided: bool,
+    /// Kamui started without its window, as it does at login on Linux.
+    /// Setup then waits in the window until the user opens it.
+    pub background: bool,
     pub version: String,
 
     pub page: Page,
@@ -287,6 +290,7 @@ impl Model {
             launches_at_login: false,
             loaded: false,
             first_run_decided: false,
+            background: false,
             version: version().into(),
             page: Page::Connect,
             destination: TextEdit::new(""),
@@ -459,14 +463,16 @@ impl Model {
         self.first_run_decided = true;
         if self.sessions.is_empty() {
             self.tour = Some(Tour::new());
-            self.backend.show_window();
+            if !self.background {
+                self.backend.show_window();
+            }
             false
         } else {
             true
         }
     }
 
-    fn default_page(&self) -> Page {
+    pub fn default_page(&self) -> Page {
         self.destinations()
             .into_iter()
             .next()
