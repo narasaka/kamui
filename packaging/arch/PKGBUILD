@@ -56,7 +56,9 @@ build() {
 }
 
 package() {
+  # srcdir can still hold an older build for another architecture.
+  local -A architecture=([x86_64]=amd64 [aarch64]=arm64)
   install -d "${pkgdir}/usr"
-  tar -xzf Kamui_0.0.0_linux_*.tar.gz -C "${pkgdir}/usr"
+  tar -xzf "Kamui_0.0.0_linux_${architecture[$CARCH]}.tar.gz" -C "${pkgdir}/usr"
   mv "${pkgdir}/usr/share/licenses/kamui" "${pkgdir}/usr/share/licenses/${pkgname}"
 }

@@ -192,6 +192,34 @@ func TestLinuxDesktopEntryMatchesInstalledFiles(t *testing.T) {
 	validateDesktopEntry(t, filepath.Join(filepath.Dir(mustGetwd(t)), "packaging", "linux", appID+".desktop"))
 }
 
+// Without its own path, the entry must not take the root folder for its prefix:
+// /bin can hold another kamui-app than the one the user put first on PATH.
+func TestLinuxDesktopEntryWithoutItsPathUsesPATH(t *testing.T) {
+	gio, err := exec.LookPath("gio")
+	if err != nil {
+		t.Skip("gio is not installed")
+	}
+	root, onPath, home := t.TempDir(), t.TempDir(), t.TempDir()
+	writeExecutable(t, filepath.Join(root, "kamui-app"), "#!/bin/sh\necho app in /bin\n")
+	writeExecutable(t, filepath.Join(onPath, "kamui-app"), "#!/bin/sh\necho app on PATH\n")
+	entry := readRepositoryFile(t, "packaging", "linux", "dev.narasaka.kamui.desktop")
+	// A test can't write to /bin, so the entry looks in root instead.
+	entry = strings.Replace(entry, "}/bin/kamui-app", "}"+root+"/kamui-app", 1)
+	if !strings.Contains(entry, root) || !strings.Contains(entry, " sh %k\n") {
+		t.Fatalf("desktop entry does not find its app from %%k:\n%s", entry)
+	}
+	for _, argument := range []string{"", ` ""`, " dev.narasaka.kamui.desktop"} {
+		path := filepath.Join(t.TempDir(), "kamui.desktop")
+		writeFile(t, path, strings.Replace(entry, " sh %k\n", " sh"+argument+"\n", 1))
+		command := exec.Command(gio, "launch", path)
+		command.Env = []string{"HOME=" + home, "PATH=" + onPath + ":/usr/bin:/bin"}
+		output, err := command.Output()
+		if err != nil || string(output) != "app on PATH\n" {
+			t.Errorf("with %q for %%k, the desktop entry started %q (err %v)", argument, output, err)
+		}
+	}
+}
+
 // The AUR reads .SRCINFO, not PKGBUILD.
 func TestArchRecipeMatchesItsSourceInfo(t *testing.T) {
 	want := withoutPackageVersion(readRepositoryFile(t, "packaging", "arch", ".SRCINFO"))
@@ -241,17 +269,19 @@ func withoutPackageVersion(sourceInfo string) string {
 	return regexp.MustCompile(`(?m)^\tpkgver = .*\n`).ReplaceAllString(sourceInfo, "")
 }
 
-// makepkg keeps its source folder between builds, so an older build there must
-// not reach the next package.
+// makepkg keeps its source folder between builds, so older builds there, even
+// for another architecture, must not reach the next package.
 func TestArchRecipePackagesOnlyTheLatestBuild(t *testing.T) {
 	source, environment := linuxAppSource(t)
 	sourceDirectory, packaged := filepath.Dir(source), t.TempDir()
-	writeFile(t, filepath.Join(sourceDirectory, "Kamui_0.0.0_linux_"+runtime.GOARCH+".tar.gz"), "older build")
+	for _, architecture := range []string{"amd64", "arm64"} {
+		writeFile(t, filepath.Join(sourceDirectory, "Kamui_0.0.0_linux_"+architecture+".tar.gz"), "older build")
+	}
 
 	// makepkg runs each function from srcdir with these variables set.
 	recipe := filepath.Join(filepath.Dir(mustGetwd(t)), "packaging", "arch", "PKGBUILD")
 	command := exec.Command("bash", "-euc", `source "$1"; (cd "$srcdir" && build); (cd "$srcdir" && package)`, "bash", recipe)
-	command.Env = append(environment, "CARCH=x86_64", "srcdir="+sourceDirectory, "pkgdir="+packaged,
+	command.Env = append(environment, "CARCH="+map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH], "srcdir="+sourceDirectory, "pkgdir="+packaged,
 		"PATH="+filepath.Join(source, "tools")+":"+os.Getenv("PATH"))
 	output, err := command.CombinedOutput()
 	if err != nil {
