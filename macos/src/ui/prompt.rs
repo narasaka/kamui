@@ -44,13 +44,13 @@ fn prompt_text(text_el: El, text: &str, height: f32) -> El {
 }
 
 /// Why a question that took a withdrawn one's place isn't ready for typing.
-fn replaced_notice(prompt: &PendingPrompt, replaced: &str) -> String {
+fn replaced_notice(prompt: &PendingPrompt, withdrawn: &str) -> String {
     let action = match prompt.prompt.kind {
         PromptKind::Confirm => "choose a button",
         _ => "select the field",
     };
     format!(
-        "The question from {replaced} was withdrawn before you answered it. To answer this one from {}, {action}.",
+        "The question from {withdrawn} was withdrawn before you answered it. To answer this one from {}, {action}.",
         prompt.destination
     )
 }
@@ -83,15 +83,15 @@ fn controls(p: Paint, m: &Model, prompt: &PendingPrompt) -> El {
                 .build(p.k)
                 .key("decline"),
         )
-        .child(if prompt.replaced.is_none() {
+        .child(if m.withdrawn.is_none() {
             accept.default_button()
         } else {
             accept
         });
     let mut body = col().key(format!("controls-{serial}")).w_full().gap(12.0);
-    if let Some(replaced) = &prompt.replaced {
+    if let Some(withdrawn) = &m.withdrawn {
         body = body.child(
-            text(replaced_notice(prompt, replaced))
+            text(replaced_notice(prompt, withdrawn))
                 .key("replaced")
                 .w_full()
                 .font(DESCRIPTION)
@@ -411,6 +411,7 @@ mod tests {
     use super::super::onboarding::{Step, Tour};
     use super::super::{SIZE, prompt_is_inline, scenes, view};
     use super::*;
+    use crate::core::KamuiError;
     use crate::core::prompt::{PromptResponder, SshPrompt};
     use crate::core::runner::CommandInput;
 
@@ -703,6 +704,103 @@ mod tests {
             assert_eq!(rt.state.answer.text, "");
             assert!(!rt.has_secure_focus());
         }
+    }
+
+    #[test]
+    fn typing_for_a_withdrawn_question_never_reaches_one_that_arrives_later() {
+        for model in [scenes::fixture, tour] {
+            // The same host's next question shows inline in the tour.
+            for (host, kind) in [
+                ("lab", PromptKind::Secret),
+                ("lab", PromptKind::Confirm),
+                ("pi", PromptKind::Secret),
+            ] {
+                let mut rt = window(model());
+                let first = arrive(&mut rt, "pi", 1, PromptKind::Secret);
+                type_text(&mut rt, "open ");
+                withdraw(&mut rt, "pi", 1);
+                assert!(rt.state.prompts.is_empty());
+                type_text(&mut rt, "ses");
+                settle(&mut rt);
+                let next = arrive(&mut rt, host, 2, kind);
+                let last = arrive(&mut rt, "reyna", 3, PromptKind::Secret);
+                type_text(&mut rt, "ame now");
+                key(&mut rt, Key::Enter);
+                settle(&mut rt);
+                key(&mut rt, Key::Enter);
+                assert_eq!(*first.lock().unwrap(), "");
+                assert_eq!(*next.lock().unwrap(), "");
+                assert_eq!(rt.state.prompts.len(), 2, "both still wait");
+                assert_eq!(rt.state.answer.text, "");
+                assert!(rt.find("replaced").is_some(), "the window says why");
+
+                if kind == PromptKind::Confirm {
+                    click(&mut rt, "accept");
+                    assert_eq!(*next.lock().unwrap(), answered(2, "yes"));
+                } else {
+                    click(&mut rt, "answer");
+                    type_text(&mut rt, "two");
+                    key(&mut rt, Key::Enter);
+                    assert_eq!(*next.lock().unwrap(), answered(2, "two"));
+                }
+                // Only the question that followed the withdrawal waited.
+                assert!(rt.find("replaced").is_none());
+                type_text(&mut rt, "three");
+                key(&mut rt, Key::Enter);
+                assert_eq!(*last.lock().unwrap(), answered(3, "three"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_connections_question_takes_typing_after_a_withdrawn_one() {
+        for host in ["pi", "lab"] {
+            let mut rt = window(scenes::fixture());
+            rt.update(|m, _| {
+                m.connect("pi");
+            });
+            arrive(&mut rt, "pi", 1, PromptKind::Secret);
+            type_text(&mut rt, "half");
+            rt.update(|m, tx| m.connect_finished("pi", Err(KamuiError::ExecutableNotFound), tx));
+            settle(&mut rt);
+            rt.update(|m, _| {
+                m.notes.clear();
+                assert_eq!(m.connect(host), Some(host.into()));
+            });
+            settle(&mut rt);
+            let written = arrive(&mut rt, host, 1, PromptKind::Secret);
+            assert!(rt.has_secure_focus());
+            assert!(rt.find("replaced").is_none());
+            type_text(&mut rt, "hunter2");
+            key(&mut rt, Key::Enter);
+            assert_eq!(*written.lock().unwrap(), answered(1, "hunter2"));
+        }
+    }
+
+    #[test]
+    fn only_a_new_connection_with_nothing_asked_ends_the_wait() {
+        // Connecting to a host that is already connecting starts nothing.
+        let mut rt = window(scenes::fixture());
+        rt.update(|m, _| {
+            m.connect("lab");
+        });
+        arrive(&mut rt, "pi", 1, PromptKind::Secret);
+        withdraw(&mut rt, "pi", 1);
+        rt.update(|m, _| {
+            m.connect("lab");
+        });
+        let lab = arrive(&mut rt, "lab", 1, PromptKind::Secret);
+        // A connection started now, say from the menu, isn't an answer to
+        // the question already waiting.
+        rt.update(|m, _| {
+            m.connect("reyna");
+        });
+        settle(&mut rt);
+        type_text(&mut rt, "rest");
+        key(&mut rt, Key::Enter);
+        assert_eq!(*lab.lock().unwrap(), "");
+        assert_eq!(rt.state.answer.text, "");
+        assert!(rt.find("replaced").is_some());
     }
 
     #[test]

@@ -129,10 +129,6 @@ pub struct PendingPrompt {
     pub destination: String,
     pub prompt: SshPrompt,
     pub responder: PromptResponder,
-    /// The host whose question kamui withdrew to bring this one forward.
-    /// The user may still be typing for that host, so the window waits for
-    /// them to choose the field or a button instead of taking the keyboard.
-    pub replaced: Option<String>,
 }
 
 /// A session page a clicked toast opened before a refresh reported the
@@ -224,6 +220,12 @@ pub struct Model {
     pub failures: BTreeMap<String, String>,
     pub prompts: Vec<PendingPrompt>,
     pub prompt_serial: u64,
+    /// The host whose question kamui withdrew while the window asked it. The
+    /// user may still be typing for that host, so the next question, queued
+    /// already or yet to arrive, waits for them to choose its field or a
+    /// button instead of taking the keyboard. Ends when they answer or
+    /// decline that question, or start a connection with none waiting.
+    pub withdrawn: Option<String>,
     pub hosts: Vec<String>,
     /// Destinations outside ~/.ssh/config this app connected to, most
     /// recent first, so they can be picked again.
@@ -292,6 +294,7 @@ impl Model {
             failures: BTreeMap::new(),
             prompts: Vec::new(),
             prompt_serial: 0,
+            withdrawn: None,
             hosts: Vec::new(),
             recents: Vec::new(),
             problem: None,
@@ -521,6 +524,11 @@ impl Model {
         self.stopping.remove(&destination);
         self.notices.remove(&destination);
         self.failures.remove(&destination);
+        if self.prompts.is_empty() {
+            // The user has moved on from a withdrawn question, so this
+            // connection's first one takes the keyboard as usual.
+            self.withdrawn = None;
+        }
         self.backend.connect(destination.clone());
         Some(destination)
     }
@@ -787,7 +795,7 @@ impl Model {
         prompt: SshPrompt,
         responder: PromptResponder,
     ) {
-        if self.prompts.is_empty() {
+        if self.prompts.is_empty() && self.withdrawn.is_none() {
             self.answer = focused_answer();
         }
         self.prompt_serial += 1;
@@ -796,7 +804,6 @@ impl Model {
             destination: destination.to_owned(),
             prompt,
             responder,
-            replaced: None,
         });
         self.backend.show_window();
     }
@@ -810,9 +817,7 @@ impl Model {
             .retain(|p| !(p.destination == destination && p.prompt.id == id));
         if front == Some((destination.to_owned(), id)) {
             self.answer = TextEdit::new("");
-            if let Some(next) = self.prompts.first_mut() {
-                next.replaced = Some(destination.to_owned());
-            }
+            self.withdrawn = Some(destination.to_owned());
         }
     }
 
@@ -840,6 +845,7 @@ impl Model {
             return;
         }
         let pending = self.prompts.remove(0);
+        self.withdrawn = None;
         let answer = match pending.prompt.kind {
             PromptKind::Confirm => "yes".to_owned(),
             _ => self.answer.text.to_owned(),
@@ -855,6 +861,7 @@ impl Model {
             return;
         }
         let pending = self.prompts.remove(0);
+        self.withdrawn = None;
         self.answer = focused_answer();
         if pending.prompt.kind == PromptKind::Confirm {
             pending.responder.reply(PromptReply::Decline);
