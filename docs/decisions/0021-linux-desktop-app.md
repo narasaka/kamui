@@ -39,10 +39,17 @@ short menu, and closing the window leaves the app in the tray. Without a tray,
 the app is an ordinary window, and closing it quits the app, so it never runs
 where nobody can reach it. No feature may exist only in the tray.
 
-Preferences follow XDG directories, and opening at login is an XDG autostart
-entry that starts the app in the tray. If no tray appears within 15 seconds, the
-app shows its window. As on macOS, quitting the app leaves sessions to the
-controller (ADR 0003).
+Tray hosts report a click by the item's position, and the menu may have changed
+since the user opened it. So every position always holds the same action: Open,
+one status line for prompts, problems, and sessions, Connect, Stop All Sessions,
+Settings, and Quit. Sessions don't get their own items.
+
+Preferences follow XDG directories. They name the user's hosts, so the app keeps
+them only in a directory that it can make private and that isn't a symbolic
+link. Opening at login is an XDG autostart entry that starts the app in the
+tray. If no tray appears within 15 seconds, or the tray goes away for that long
+while the window is hidden, the app shows its window. As on macOS, quitting the
+app leaves sessions to the controller (ADR 0003).
 
 ### Installing
 

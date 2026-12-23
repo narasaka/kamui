@@ -20,7 +20,8 @@ Kamui runs at a time: opening it again shows the window of the one that runs.
 
 `kamui-app --background` starts in the tray without a window. If the desktop
 shows no tray within 15 seconds, Kamui opens its window instead. If Kamui
-already runs, the command changes nothing.
+already runs, the command changes nothing. On a first run, setup waits until
+the window opens.
 
 The first time it opens with no sessions running, Kamui walks you through
 setup: it checks the `kamui` it found and the hosts in `~/.ssh/config`,
@@ -57,13 +58,16 @@ see [when SSH needs to ask you something](menu-bar-app.md#when-ssh-needs-to-ask-
 On a desktop with a system tray, Kamui adds an icon. Clicking it opens the
 window, and its menu has:
 
-- **Open Kamui…** and **Connect…**, which opens the Connect page;
+- **Open Kamui…**;
+- a status line, which opens the window on what it shows: an SSH prompt or a
+  problem that needs you, or else your sessions. One session appears with its
+  state and number of ports, several as a count;
+- **Connect…**, which opens the Connect page;
 - **Stop All Sessions**;
-- **Answer foo's SSH Prompt…**, while `foo` waits for an answer;
-- each session with its state and number of ports, which opens its page;
 - **Settings…** and **Quit Kamui**.
 
-Everything in the menu is also in the window.
+Everything in the menu is also in the window, where each session has its own
+page.
 
 The tray uses the StatusNotifierItem protocol over D-Bus. KDE Plasma and most
 bars with a tray, such as Waybar, support it. GNOME needs an extension, such as
@@ -72,7 +76,8 @@ bars with a tray, such as Waybar, support it. GNOME needs an extension, such as
 ## Closing and quitting
 
 With a tray, closing the window leaves Kamui in the tray, and an SSH prompt you
-haven't answered waits there. Without a tray, closing the window quits Kamui.
+haven't answered waits there. If the tray then goes away for 15 seconds, the
+window opens again. Without a tray, closing the window quits Kamui.
 
 **Quit Kamui** in the tray menu, or **Quit** in Settings, quits it either way.
 Connected sessions keep running. A connection that is waiting for you to answer
@@ -83,7 +88,8 @@ an SSH prompt ends, so connect to that host again.
 - **Open at login** runs `kamui-app --background` when you log in to your
   desktop, through an XDG autostart entry. Some window managers, such as Sway,
   don't run autostart entries themselves; put that command in their
-  configuration instead.
+  configuration instead, with the full path to `kamui-app` if it isn't on their
+  `PATH`.
 - **Run setup again** replays the first-launch setup.
 - **kamui command-line tool** shows [the `kamui` the app runs](#which-kamui-it-uses)
   and changes it.
@@ -91,9 +97,13 @@ an SSH prompt ends, so connect to that host again.
 
 The app keeps its chosen `kamui`, its recent destinations, and whether setup is
 done in `$XDG_CONFIG_HOME/dev.narasaka.kamui/prefs.json` (default:
-`~/.config/dev.narasaka.kamui/prefs.json`). Port rules and other session
-settings live in the [configuration file](configuration.md), which the CLI
-shares. [User data](install.md#user-data) lists every path.
+`~/.config/dev.narasaka.kamui/prefs.json`). It makes that folder readable only by
+you. If it can't, or if the `dev.narasaka.kamui` folder itself is a symbolic
+link, these settings last only until you quit.
+
+Port rules and other session settings live in the
+[configuration file](configuration.md), which the CLI shares.
+[User data](install.md#user-data) lists every path.
 
 ## Which kamui it uses
 
@@ -101,7 +111,8 @@ The app runs the first `kamui` it finds:
 
 1. on your login shell's `PATH`, so the app and your terminal run the same
    build;
-2. in `/usr/local/bin`, `~/go/bin`, or `~/.local/bin`;
+2. in `/opt/homebrew/bin`, `/usr/local/bin`, `~/go/bin`, or `~/.local/bin`, in
+   that order;
 3. next to `kamui-app`, where the app's packages install it.
 
 **Choose…** in Settings picks another, and **Use bundled kamui**, when shown,
@@ -118,6 +129,8 @@ replaces the old background controller, which ends its other sessions.
 
 ## Troubleshooting
 
+- **Kamui isn't in the application launcher, or doesn't start from it.** Run
+  `~/.local/bin/kamui-app`, then [check your `PATH`](install.md#check-your-path).
 - **The app doesn't find `kamui`, or uses the wrong one.** Settings shows the
   one it runs. Press **Find automatically** if you chose one before, then
   [check your `PATH`](install.md#check-your-path).

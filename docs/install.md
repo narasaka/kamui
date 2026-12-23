@@ -210,7 +210,8 @@ want has neither, use one of the ways above. The lowercase
 
 The archive needs glibc 2.39 or later, as in Ubuntu 24.04, Debian 13, and
 Fedora 40; `ldd --version` prints yours. It also needs the libraries for
-running the app from the [prerequisites](#prerequisites).
+running the app from the [prerequisites](#prerequisites). The commands below
+need `curl` and GNU coreutils.
 
 Set `version` to the release, without the `v`, and `arch` to `amd64` or
 `arm64`. This downloads the archive into a temporary folder, checks it against
@@ -254,8 +255,16 @@ nothing, add this line to your login shell's profile, such as `~/.profile`, or
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Then log out and back in, so your application launcher finds `kamui-app` too.
-If it prints another path, [replace that install](#replacing-another-install).
+Then log out and back in. If it prints another path,
+[replace that install](#replacing-another-install).
+
+Your application launcher uses your desktop session's `PATH`, which can differ
+from your login shell's even after you log back in. If **Kamui** isn't in the
+launcher or doesn't start from it, run the app by its full path:
+
+```sh
+~/.local/bin/kamui-app
+```
 
 ### Replacing another install
 
@@ -353,7 +362,8 @@ Or with a binary from the
 [releases page](https://github.com/narasaka/kamui/releases). Set `version` to
 the release, without the `v`, and `arch` to `amd64` or `arm64`. This downloads
 the binary into a temporary folder and installs it only if it matches the
-release's checksums:
+release's checksums. It needs `curl` and GNU coreutils, which Alpine doesn't
+include; add them there with `apk add curl coreutils`:
 
 ```sh
 (
