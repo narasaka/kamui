@@ -8,5 +8,4 @@ Icon=dev.narasaka.kamui
 Terminal=false
 Categories=Network;RemoteAccess;
 Keywords=ssh;port;tunnel;localhost;remote;
-StartupNotify=true
 StartupWMClass=dev.narasaka.kamui

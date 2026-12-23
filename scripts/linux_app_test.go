@@ -145,15 +145,19 @@ func TestBuildLinuxAppRejectsBadArguments(t *testing.T) {
 	}
 }
 
-// The desktop finds the window's name and icon by its application ID, and the
-// app hands the launcher's activation token to its window.
+// The desktop finds the window's name and icon by its application ID.
 func TestLinuxDesktopEntryMatchesInstalledFiles(t *testing.T) {
 	const appID = "dev.narasaka.kamui"
 	entry := readRepositoryFile(t, "packaging", "linux", appID+".desktop")
-	for _, want := range []string{"\nExec=kamui-app\n", "\nIcon=" + appID + "\n", "\nStartupNotify=true\n", "\nStartupWMClass=" + appID + "\n"} {
+	for _, want := range []string{"\nExec=kamui-app\n", "\nIcon=" + appID + "\n", "\nStartupWMClass=" + appID + "\n"} {
 		if !strings.Contains(entry, want) {
 			t.Errorf("desktop entry lacks %q", strings.TrimSpace(want))
 		}
+	}
+	// StartupNotify=true promises that every launch ends its startup
+	// notification. Rune drops the ID when it reopens an existing X11 window.
+	if strings.Contains(entry, "\nStartupNotify=true\n") {
+		t.Error("desktop entry promises startup notification, which reopening an X11 window does not complete")
 	}
 	if _, err := exec.LookPath("desktop-file-validate"); err != nil {
 		t.Skip("desktop-file-validate is not installed")
