@@ -51,6 +51,8 @@ const TRAY_PATIENCE: Duration = Duration::from_secs(15);
 
 /// How long a compositor gets to focus the window it was asked to.
 const FOCUS_PATIENCE: Duration = Duration::from_millis(250);
+/// How long a new window gets for its first focus, from its first frame.
+const FIRST_FOCUS_PATIENCE: Duration = Duration::from_secs(1);
 
 const ACTIVATION: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
 /// An open connection to the compositor, by its descriptor.
@@ -165,11 +167,51 @@ fn on_close(m: &mut Model, _: &mut Tx) {
 }
 
 fn on_focus(m: &mut Model, focused: bool, _: &mut Tx) {
+    NEWEST.lock().unwrap().focus_reported(Instant::now());
     m.backend.focus_changed(focused);
 }
 
 /// The window is closing only to open again.
 static REMAPPING: AtomicBool = AtomicBool::new(false);
+
+static NEWEST: Mutex<Newest> = Mutex::new(Newest { settles: None });
+
+/// The window opened last, which counts as left behind only once it has had
+/// its chance to get the keyboard. Rune calls a window visible from before
+/// its first frame, and the compositor focuses it only after that.
+struct Newest {
+    /// When that chance is over: None until the first frame. No two windows
+    /// share this moment, so it also tells whether the window is still the
+    /// same one.
+    settles: Option<Instant>,
+}
+
+impl Newest {
+    fn opened(&mut self) {
+        self.settles = None;
+    }
+
+    fn drawn(&mut self, now: Instant) {
+        self.settles.get_or_insert(now + FIRST_FOCUS_PATIENCE);
+    }
+
+    /// Losing the keyboard, too, means that the window had it.
+    fn focus_reported(&mut self, now: Instant) {
+        self.settles = Some(self.settles.map_or(now, |at| at.min(now)));
+    }
+
+    /// The window, if asking for it now may leave it where the user doesn't
+    /// see it. X11 can focus one that is open.
+    fn settled(&self, wayland: bool, visible: bool, now: Instant) -> Option<Instant> {
+        self.settles.filter(|at| wayland && visible && *at <= now)
+    }
+
+    /// Whether the window that was `asked` for is still the one that is open,
+    /// without the keyboard.
+    fn left_behind(&self, asked: Instant, visible: bool, in_front: bool) -> bool {
+        self.settles == Some(asked) && visible && !in_front
+    }
+}
 
 /// Shows the window because the user asked for it, with the activation token
 /// of the launcher or tray if it gave one.
@@ -178,23 +220,30 @@ static REMAPPING: AtomicBool = AtomicBool::new(false);
 /// real input, and Omarchy's launcher and tray give none. New windows do get
 /// the keyboard there, so a window left behind is opened anew, which also
 /// brings it to the workspace the user is on. The model keeps everything it
-/// shows. One that this opens is new already, however long it takes to get
-/// the keyboard.
+/// shows. One that is new, or opened since, stays: it only waits for the
+/// keyboard.
 fn activate(engine: &Engine, wayland: bool, token: Option<String>) {
     let handle = engine.handle.clone();
-    let was_open = handle.is_visible();
+    let asked = NEWEST
+        .lock()
+        .unwrap()
+        .settled(wayland, handle.is_visible(), Instant::now());
     match token {
         Some(token) => handle.activate(token),
         None => handle.open(),
     }
-    if !may_be_left_behind(wayland, was_open) {
+    let Some(asked) = asked else {
         return;
-    }
+    };
     std::thread::spawn(move || {
         std::thread::sleep(FOCUS_PATIENCE);
         let closing = handle.clone();
         handle.update_if(move |m, tx| {
-            let left_behind = closing.is_visible() && !m.backend.window_in_front();
+            let left_behind = NEWEST.lock().unwrap().left_behind(
+                asked,
+                closing.is_visible(),
+                m.backend.window_in_front(),
+            );
             if left_behind && !REMAPPING.swap(true, Ordering::SeqCst) {
                 tx.close_window();
                 std::thread::spawn(move || {
@@ -209,11 +258,6 @@ fn activate(engine: &Engine, wayland: bool, token: Option<String>) {
             false
         });
     });
-}
-
-/// Whether a window the user asked for may stay where they don't see it.
-fn may_be_left_behind(wayland: bool, was_open: bool) -> bool {
-    wayland && was_open
 }
 
 /// An absolute directory from the environment, else one under the home
@@ -356,7 +400,9 @@ fn start(background: bool) -> Result<(), String> {
         .args(Vec::new())
         .keep_running()
         .on_close(on_close)
-        .on_focus(on_focus);
+        .on_focus(on_focus)
+        .on_window(|_| NEWEST.lock().unwrap().opened())
+        .on_ready(|_| NEWEST.lock().unwrap().drawn(Instant::now()));
     if background {
         app = app.windowless();
     }
@@ -551,10 +597,45 @@ mod tests {
     }
 
     #[test]
-    fn only_a_window_that_was_open_can_be_left_behind() {
-        assert!(may_be_left_behind(true, true));
-        assert!(!may_be_left_behind(true, false), "it is new already");
-        assert!(!may_be_left_behind(false, true), "X11 can focus it");
+    fn a_window_waiting_for_its_first_focus_is_not_left_behind() {
+        let start = Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        let mut newest = Newest { settles: None };
+        newest.opened();
+        assert_eq!(newest.settled(true, true, at(5000)), None, "no frame yet");
+        newest.drawn(at(5000));
+        assert_eq!(newest.settled(true, true, at(5900)), None, "no focus yet");
+        let never_focused = newest.settled(true, true, at(6000)).unwrap();
+        assert!(newest.left_behind(never_focused, true, false));
+
+        newest.opened();
+        newest.drawn(at(7000));
+        newest.focus_reported(at(7300));
+        assert_eq!(newest.settled(true, true, at(7300)), Some(at(7300)));
+        assert_eq!(newest.settled(true, false, at(7300)), None, "it is closed");
+        assert_eq!(newest.settled(false, true, at(7300)), None, "X11");
+    }
+
+    #[test]
+    fn only_the_window_that_was_asked_for_opens_anew() {
+        let start = Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        let mut newest = Newest { settles: None };
+        newest.opened();
+        newest.drawn(start);
+        newest.focus_reported(at(10));
+        newest.focus_reported(at(2000));
+        let asked = newest.settled(true, true, at(3000)).unwrap();
+        assert!(newest.left_behind(asked, true, false));
+        assert!(!newest.left_behind(asked, true, true), "it has focus now");
+        assert!(!newest.left_behind(asked, false, false), "it was closed");
+        // Closed and opened again before the wait is over.
+        newest.opened();
+        assert!(!newest.left_behind(asked, true, false), "no frame yet");
+        newest.drawn(at(3150));
+        assert!(!newest.left_behind(asked, true, false), "no focus yet");
+        newest.focus_reported(at(3200));
+        assert!(!newest.left_behind(asked, true, false), "it is another one");
     }
 
     #[test]
