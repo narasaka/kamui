@@ -103,7 +103,7 @@ Afterwards, `kamui --version` reports the new release. With the cask,
 ## Building the menu bar app
 
 To build the app from source, run `make macos-app` with Go and
-[rustup](https://rustup.rs) installed; `macos/rust-toolchain.toml` picks the
+[rustup](https://rustup.rs) installed; `desktop/rust-toolchain.toml` picks the
 Rust toolchain. It writes an ad-hoc-signed universal `dist/Kamui.app` with
 `kamui` in `Contents/Helpers`. Set `KAMUI_APP_ARCHS=arm64` to build the app for
 Apple silicon only.

@@ -144,11 +144,12 @@ func TestBuildLinuxAppRejectsBadArguments(t *testing.T) {
 	}
 }
 
-// The desktop finds the window's name and icon by its application ID.
+// The desktop finds the window's name and icon by its application ID, and the
+// app hands the launcher's activation token to its window.
 func TestLinuxDesktopEntryMatchesInstalledFiles(t *testing.T) {
 	const appID = "dev.narasaka.kamui"
 	entry := readRepositoryFile(t, "packaging", "linux", appID+".desktop")
-	for _, want := range []string{"\nExec=kamui-app\n", "\nIcon=" + appID + "\n", "\nStartupWMClass=" + appID + "\n"} {
+	for _, want := range []string{"\nExec=kamui-app\n", "\nIcon=" + appID + "\n", "\nStartupNotify=true\n", "\nStartupWMClass=" + appID + "\n"} {
 		if !strings.Contains(entry, want) {
 			t.Errorf("desktop entry lacks %q", strings.TrimSpace(want))
 		}

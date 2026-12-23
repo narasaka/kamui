@@ -159,10 +159,12 @@ jobs:
       - name: Build and unpack desktop app archive
         shell: bash
         run: |
-          make linux-app VERSION=0.0.0
+          # Not 0.0.0, which an app built without a version reports.
+          make linux-app VERSION=1.2.3
           mkdir "$RUNNER_TEMP/prefix"
-          tar -xzf dist/Kamui_0.0.0_linux_*.tar.gz -C "$RUNNER_TEMP/prefix"
-          "$RUNNER_TEMP/prefix/bin/kamui" --version
+          tar -xzf dist/Kamui_1.2.3_linux_*.tar.gz -C "$RUNNER_TEMP/prefix"
+          [[ "$("$RUNNER_TEMP/prefix/bin/kamui" --version)" == v1.2.3 ]]
+          [[ "$("$RUNNER_TEMP/prefix/bin/kamui-app" --version)" == "Kamui 1.2.3" ]]
           "$RUNNER_TEMP/prefix/bin/kamui-app" --list-scenes
 
   browser-smoke:
