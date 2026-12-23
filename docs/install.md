@@ -159,10 +159,11 @@ package.
 
 To install somewhere else, pass the absolute path of a directory you can write
 to, such as `make install-linux-app PREFIX="$HOME/apps/kamui"`, then add its
-`bin` and `share` to [your environment](#check-your-path). The path must be
-valid UTF-8 without `%` or control characters, or desktops can't start the app
-from it. The launcher entry names the app by this path, so if you move the
-directory, run the install again with the new `PREFIX`.
+`bin` and `share` to [your environment](#check-your-path). The install stops
+before building anything if the path contains `=`, `%`, control characters, or
+invalid UTF-8, because a launcher entry can't start a program from such a path.
+The entry names the app by this path, so if you move the directory, run the
+install again with the new `PREFIX`.
 
 ### Prerequisites
 
@@ -271,9 +272,9 @@ Then log out and back in. If it prints another path,
 
 The launcher entry doesn't need this `PATH`. A source install's entry names the
 app by its full path, and the Arch package's and the archive's find it from
-their own location. Only if your launcher doesn't tell the entry where it is do
-those two use your desktop session's `PATH`, which can differ from your login
-shell's.
+their own location. If your launcher doesn't give those two the absolute local
+path of their desktop file, they use your desktop session's `PATH` instead,
+which can differ from your login shell's.
 
 If **Kamui** isn't in the launcher or doesn't start from it, run the app by its
 full path:
@@ -532,12 +533,12 @@ covers only the CLI binaries, and `linux-app-checksums.txt`, which covers both
 Linux archives. Finally, `scripts/update-homebrew-tap.rb` writes `kamui-cli.rb`
 and `Casks/kamui.rb` to the tap from this repository's `Formula/kamui-cli.rb`
 and `Casks/kamui.rb` templates. The cask records the macOS archive's SHA-256,
-which neither file lists.
+which neither file lists. Do not update the published formula or cask manually
+before the tag exists.
 
 Nothing is published unless both Linux archives build. The release notes start
 with the archives' glibc requirement; if the release already exists, the workflow
-adds that notice above its notes unless they have it. Do not update the published
-formula or cask manually before the tag exists.
+adds that notice above its notes unless they have it.
 
 Maintainers can reproduce the release's CLI binaries with:
 
