@@ -9,8 +9,8 @@
 
 Linux runs Kamui's CLI (ADR 0008) but had no app: ADR 0012 ruled one out. The
 app is now a Rust crate drawn with Rune (ADR 0016), and Rune runs on Wayland
-and X11. Its `core/` and `ui/` hold nothing specific to macOS; only `mac/`
-does.
+and X11. AppKit stays in `mac/`. `core/` and `ui/` build on Linux too, though
+`core/` also holds the macOS app's updater (ADR 0017), which Linux doesn't use.
 
 Three things that the macOS app relies on don't carry over:
 
@@ -47,15 +47,17 @@ entry. As on macOS, quitting the app leaves sessions to the controller
 The app and CLI install together under one prefix:
 
 - `bin/kamui` and `bin/kamui-app`;
-- `share/applications` and `share/icons`.
+- `share/applications`, `share/icons`, and `share/licenses`.
 
 The app runs the `kamui` on `PATH` rather than carrying a hidden second copy,
 so the app and the terminal share one build and one controller (ADR 0007).
 
 `make install-linux-app` builds from source into `PREFIX`, `~/.local` by
 default, and needs no root. `make linux-app VERSION=X.Y.Z` builds
-`Kamui_X.Y.Z_linux_ARCH.tar.gz` with the same layout. `packaging/arch/` holds a
-recipe for Arch Linux, which nothing uploads to the AUR.
+`Kamui_X.Y.Z_linux_ARCH.tar.gz` with the same layout; the release workflow
+publishes one for each architecture and lists both in `checksums.txt`.
+`packaging/arch/` holds a recipe that builds the `kamui-git` package from `main`
+for `makepkg -si`. Nothing uploads it to the AUR.
 
 The Linux CLI stays available alone through `kamui-cli`, `go install`, and the
 release binaries, with no desktop dependencies.
@@ -70,10 +72,12 @@ installed.
 Linux users get the app without a terminal workflow, and one code base serves
 both systems, so a change to the window needs checking on both.
 
-Until a release carries the archive, installing the app means building it with
-Go and Rust. Someone who already has a `kamui` from Homebrew or `go install`
-has to remove it first, or the two builds replace each other's controller; the
-install guide says so.
+The archives are built on Ubuntu 24.04, so they need glibc 2.39 or later. On an
+older system, or for a release without an archive, installing the app means
+building it with Go and Rust. The archives aren't signed; their checksums only
+show that a download matches its release. Someone who already has a `kamui` from
+Homebrew or `go install` has to remove it first, or the two builds replace each
+other's controller; the install guide says so.
 
 Linux users don't hear about new versions from the app.
 

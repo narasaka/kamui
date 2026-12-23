@@ -76,16 +76,27 @@ go install github.com/narasaka/kamui/cmd/kamui@latest  # or the CLI with Go
 
 ### Linux
 
-For the app and the CLI, build from source with Go and
-[rustup](https://rustup.rs) installed. It also needs a few system libraries;
-see the [prerequisites](docs/install.md#prerequisites). No release or package
-repository carries the Linux app yet.
+For the app and the CLI on Arch Linux or Omarchy, build and install a package:
+
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/narasaka/kamui
+cd kamui/packaging/arch
+makepkg -si
+```
+
+On other distributions, install the
+[prerequisites](docs/install.md#prerequisites), including Go and Rust, and build
+into `~/.local`:
 
 ```sh
 git clone https://github.com/narasaka/kamui
 cd kamui
-make install-linux-app               # installs into ~/.local
+make install-linux-app
 ```
+
+Releases that include the Linux app also have
+[an archive](docs/install.md#from-a-release-archive) to unpack instead.
 
 For the CLI only, pick one:
 
@@ -98,10 +109,10 @@ go install github.com/narasaka/kamui/cmd/kamui@latest
 
 ### Requirements
 
-Kamui runs on macOS and Linux, on either end. You need OpenSSH locally. The remote machine needs an SSH server with TCP
-forwarding and one of `ss`, `lsof`, or `netstat`. See
-[installing and upgrading](docs/install.md) for updates, uninstalling, and
-details.
+Kamui runs on macOS and Linux, on either end. You need OpenSSH locally. The
+remote machine needs an SSH server with TCP forwarding and one of `ss`, `lsof`,
+or `netstat`. See [installing and upgrading](docs/install.md) for updates,
+uninstalling, and details.
 
 ## Usage
 

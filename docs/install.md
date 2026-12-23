@@ -8,7 +8,7 @@ destination.
 
 | | macOS | Linux |
 | --- | --- | --- |
-| App and CLI | [Homebrew](#homebrew-installation) | [From source](#linux-app-and-cli) |
+| App and CLI | [Homebrew](#homebrew-installation) | [Arch package, source, or a release archive](#linux-app-and-cli) |
 | CLI only | [Homebrew](#homebrew-installation) or [Go](#go-installation) | [Homebrew, Go, or a binary](#linux-cli-only) |
 
 The app and the CLI control the same sessions. Install the app if you want a
@@ -91,44 +91,44 @@ Afterwards, `kamui --version` reports the new release. With the cask,
 
 ## Linux app and CLI
 
-This installs [the Linux app](linux-app.md) and the `kamui` command together,
-for your user. No release or package repository carries the app yet, so build
-it from source.
+This installs [the Linux app](linux-app.md) and the `kamui` command together.
+Pick one way:
 
-### Prerequisites
+- [Arch Linux and Omarchy](#arch-linux-and-omarchy): build a package that
+  pacman installs and removes.
+- [From source](#from-source): on any distribution, build and install into
+  `~/.local` without root.
+- [From a release archive](#from-a-release-archive): unpack a build from a
+  release that includes the Linux app, without Go or Rust.
 
-To run Kamui, you need:
+If you already have a `kamui` command, read
+[replacing another install](#replacing-another-install) first.
 
-- a Wayland or X11 desktop and a Vulkan driver;
-- OpenSSH 8.4 or later;
-- `libxkbcommon-x11` and `xdg-utils`.
-
-To build it, you also need Git, Make, a C compiler, `pkg-config`, the
-`libxkbcommon` and `wayland-client` development files,
-[Go](https://go.dev/dl/) 1.26.2 or later, and [rustup](https://rustup.rs),
-which fetches the Rust toolchain the repository pins.
-
-Install everything except Go, rustup, and your GPU's Vulkan driver with:
+### Arch Linux and Omarchy
 
 ```sh
-# Arch
-sudo pacman -S --needed base-devel git openssh \
-  libxkbcommon libxkbcommon-x11 wayland xdg-utils
-
-# Debian or Ubuntu
-sudo apt install build-essential git openssh-client pkg-config \
-  libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev xdg-utils
-
-# Fedora
-sudo dnf install gcc make git openssh-clients pkgconf-pkg-config \
-  libxkbcommon-devel libxkbcommon-x11 wayland-devel xdg-utils
+sudo pacman -S --needed base-devel git
+git clone https://github.com/narasaka/kamui
+cd kamui/packaging/arch
+makepkg -si
 ```
 
-Most desktops already have a Vulkan driver. If yours doesn't, Mesa's covers
-AMD and Intel GPUs: `vulkan-radeon` or `vulkan-intel` on Arch,
-`mesa-vulkan-drivers` on Debian, Ubuntu, and Fedora.
+`makepkg` builds the current `main` branch as the package `kamui-git`, and
+installs it and any missing dependencies with pacman. If pacman asks you to
+choose:
 
-### Install
+- for `cargo`, either `rust` or `rustup` works;
+- for `vulkan-driver`, pick the one for your GPU, such as `vulkan-radeon`,
+  `vulkan-intel`, or `nvidia-utils`.
+
+The build uses the stable Rust toolchain. If you have rustup, run
+`rustup update stable` first.
+
+The recipe is in this repository, not the AUR, so AUR helpers don't update it.
+
+### From source
+
+Install the [prerequisites](#prerequisites), then run:
 
 ```sh
 git clone https://github.com/narasaka/kamui
@@ -139,10 +139,11 @@ make install-linux-app
 This installs into `~/.local`:
 
 ```text
-~/.local/bin/kamui          the CLI
-~/.local/bin/kamui-app      the app
-~/.local/share/applications the launcher entry
-~/.local/share/icons        the icon
+~/.local/bin/kamui              the CLI
+~/.local/bin/kamui-app          the app
+~/.local/share/applications     the launcher entry
+~/.local/share/icons/hicolor    the icon
+~/.local/share/licenses/kamui   the license
 ```
 
 `~/.local/bin` must be on your `PATH`. Check that your shell finds this
@@ -150,68 +151,149 @@ This installs into `~/.local`:
 
 ```sh
 command -v kamui
-kamui --version
 ```
+
+`kamui --version` reports `v0.0.0` for a build from source, including the Arch
+package.
 
 To install somewhere else, pass a directory you can write to, such as
 `make install-linux-app PREFIX="$HOME/apps/kamui"`. Its `bin` must then be on
 your `PATH`, and its `share` in `XDG_DATA_DIRS` for the launcher to list
 Kamui.
 
-### Replacing another install
+### Prerequisites
 
-Keep one `kamui`. Two different builds replace each other's background
-controller, which drops sessions. If you installed the CLI another way, remove
-it before installing the app:
+The Arch package installs these itself.
+
+To run the app, you need a Wayland or X11 desktop, a Vulkan driver, OpenSSH 8.4
+or later, and these libraries, most of which a desktop already has:
 
 ```sh
-kamui stop --all
-brew uninstall kamui-cli          # if you used Homebrew
-rm "$(go env GOPATH)/bin/kamui"   # if you used go install
+# Debian or Ubuntu
+sudo apt install openssh-client xdg-utils libvulkan1 libwayland-client0 \
+  libx11-6 libx11-xcb1 libxcb1 libxcursor1 libxi6 \
+  libxkbcommon0 libxkbcommon-x11-0
+
+# Fedora
+sudo dnf install openssh-clients xdg-utils vulkan-loader libwayland-client \
+  libX11 libX11-xcb libxcb libXcursor libXi \
+  libxkbcommon libxkbcommon-x11
+```
+
+If you don't have a Vulkan driver, `mesa-vulkan-drivers` covers AMD and Intel
+GPUs on Debian, Ubuntu, and Fedora.
+
+To build it, you also need [Go](https://go.dev/dl/) 1.26.2 or later,
+[rustup](https://rustup.rs), which fetches the Rust toolchain the repository
+pins, and:
+
+```sh
+# Debian or Ubuntu
+sudo apt install build-essential git pkg-config libwayland-dev libxkbcommon-dev
+
+# Fedora
+sudo dnf install gcc make git pkgconf-pkg-config wayland-devel libxkbcommon-devel
 ```
 
 ### From a release archive
 
-A release that includes the Linux app has a
-`Kamui_VERSION_linux_amd64.tar.gz` and a `Kamui_VERSION_linux_arm64.tar.gz` on
-the [releases page](https://github.com/narasaka/kamui/releases). v0.1.1 and
-earlier don't have one. The lowercase `kamui_VERSION_linux_ARCH` files are
-[the CLI alone](#linux-cli-only).
+Releases that include the Linux app have a `Kamui_VERSION_linux_amd64.tar.gz`
+and a `Kamui_VERSION_linux_arm64.tar.gz` on the
+[releases page](https://github.com/narasaka/kamui/releases). If the release you
+want has neither, use one of the ways above. The lowercase
+`kamui_VERSION_linux_ARCH` files are [the CLI alone](#linux-cli-only).
 
-The archive holds the same `bin` and `share` as the source install, so with
-the runtime prerequisites in place, unpack it into `~/.local`:
+The archive needs glibc 2.39 or later, as in Ubuntu 24.04, Debian 13, and
+Fedora 40; `ldd --version` prints yours. It also needs the libraries for
+running the app from the [prerequisites](#prerequisites).
+
+Set `version` to the release, without the `v`, and `arch` to `amd64` or
+`arm64`. This downloads the archive, checks it against the release's checksums,
+and unpacks it into `~/.local` only if it matches:
 
 ```sh
-mkdir -p ~/.local
-tar -xzf Kamui_VERSION_linux_amd64.tar.gz -C ~/.local
+version=X.Y.Z
+arch=amd64
+file="Kamui_${version}_linux_$arch.tar.gz"
+base="https://github.com/narasaka/kamui/releases/download/v$version"
+curl -fLO "$base/$file" &&
+  curl -fLO "$base/checksums.txt" &&
+  grep -F "$file" checksums.txt | sha256sum --check &&
+  mkdir -p ~/.local &&
+  tar -xzf "$file" -C ~/.local
 ```
+
+It installs the same files as [a source install](#from-source), so
+`~/.local/bin` must be on your `PATH`.
+
+### Replacing another install
+
+Keep one `kamui`. Two different builds replace each other's background
+controller, which ends its sessions. List the ones your shell finds:
+
+```sh
+type -a kamui
+```
+
+Remove the others the way you installed them:
+
+- Homebrew: `brew uninstall kamui-cli`.
+- `go install`: delete `kamui` from [the Go binary directory](#go-installation).
+- A release binary, archive, or source install in `~/.local`: installing there
+  again replaces it. Before installing the Arch package,
+  [remove it](#uninstall).
 
 ### Update
 
-The app doesn't update itself. In your clone, pull and install again:
+The app doesn't update itself. Update it the way you installed it, then quit
+Kamui and open it again. The next connection replaces the old background
+controller, so start any other sessions again.
+
+For the Arch package, run this at the top of your clone. `makepkg` writes the version it
+built into `PKGBUILD`, and `git restore` undoes that so the pull is clean:
+
+```sh
+git restore packaging/arch/PKGBUILD
+git pull
+cd packaging/arch
+makepkg -si
+```
+
+For a source install, run this at the top of your clone, with the same `PREFIX` if you set
+one:
 
 ```sh
 git pull
 make install-linux-app
 ```
 
-If you used a release archive, unpack the new one over the old one. Then quit
-Kamui and open it again. The next connection replaces the old background
-controller, so start any other sessions again.
+For a release archive, repeat [the install](#from-a-release-archive) with the
+new version.
 
 ### Uninstall
 
-Turn off **Open at login** in Kamui's Settings and quit the app. Then stop
-your sessions and remove what was installed:
+Turn off **Open at login** in Kamui's Settings and quit the app. Uninstalling
+leaves sessions running; to end them all, run `kamui stop --all` first.
+
+For the Arch package:
 
 ```sh
-kamui stop --all
-rm -f ~/.local/bin/kamui ~/.local/bin/kamui-app
-rm -f ~/.local/share/applications/dev.narasaka.kamui.desktop
-find ~/.local/share/icons -name 'dev.narasaka.kamui*' -delete
+sudo pacman -Rs kamui-git
 ```
 
-This keeps your configuration and state; see [user data](#user-data).
+For a source install or a release archive in `~/.local`:
+
+```sh
+rm -f ~/.local/bin/kamui ~/.local/bin/kamui-app
+rm -f ~/.local/share/applications/dev.narasaka.kamui.desktop
+rm -f ~/.local/share/icons/hicolor/{16x16,32x32,64x64,128x128,256x256,512x512}/apps/dev.narasaka.kamui.png
+rm -f ~/.local/share/icons/hicolor/scalable/apps/dev.narasaka.kamui.svg
+rm -f ~/.local/share/licenses/kamui/LICENSE
+rmdir ~/.local/share/licenses/kamui
+```
+
+If you set `PREFIX`, use it in place of `~/.local`. Either way, your
+configuration and state stay; see [user data](#user-data).
 
 ## Linux CLI only
 
@@ -232,22 +314,25 @@ go install github.com/narasaka/kamui/cmd/kamui@latest
 ```
 
 Or with a binary from the
-[releases page](https://github.com/narasaka/kamui/releases), checked against
-the release's checksums. Set `version` to the release you want:
+[releases page](https://github.com/narasaka/kamui/releases). Set `version` to
+the release, without the `v`, and `arch` to `amd64` or `arm64`. This installs
+the binary only if it matches the release's checksums:
 
 ```sh
-version=0.1.1
-arch=amd64   # or arm64
+version=X.Y.Z
+arch=amd64
+file="kamui_${version}_linux_$arch"
 base="https://github.com/narasaka/kamui/releases/download/v$version"
-curl -fLO "$base/kamui_${version}_linux_$arch"
-curl -fLO "$base/checksums.txt"
-sha256sum --check --ignore-missing checksums.txt
-install -Dm755 "kamui_${version}_linux_$arch" ~/.local/bin/kamui
+curl -fLO "$base/$file" &&
+  curl -fLO "$base/checksums.txt" &&
+  grep -F "$file" checksums.txt | sha256sum --check &&
+  install -Dm755 "$file" ~/.local/bin/kamui
 ```
 
-Update a binary by repeating those steps with a newer version. To uninstall
-it, run `kamui stop --all` and delete `~/.local/bin/kamui`. For the other two,
-see [Homebrew](#homebrew-installation) and [Go](#go-installation).
+Update a binary by repeating those steps with a newer version, and uninstall it
+by deleting `~/.local/bin/kamui`. For the other two, see
+[Homebrew](#homebrew-installation) and [Go](#go-installation). Uninstalling
+leaves sessions running; to end them all, run `kamui stop --all` first.
 
 ## Go installation
 
@@ -266,7 +351,8 @@ kamui --version
 ```
 
 Run the same `go install` command to upgrade. To uninstall this installation,
-remove the `kamui` executable from the Go binary directory.
+remove the `kamui` executable from that directory. `go env GOBIN` prints it when
+`GOBIN` is set.
 
 ## Building the menu bar app
 
@@ -327,7 +413,8 @@ base64 -i developer-id-macos.p12 | tr -d '\n'
 
 The release fails before building anything when any of these secrets is
 missing, because `brew install narasaka/tap/kamui` installs the app. The
-workflow never publishes an unsigned app.
+workflow never publishes an unsigned macOS app. The Linux archives aren't
+signed; `checksums.txt` is their only integrity check.
 
 After the release commit is on `main`, push an annotated semantic-version tag:
 
@@ -336,18 +423,21 @@ git tag -a v0.0.2 -m "Kamui v0.0.2"
 git push origin v0.0.2
 ```
 
-The workflow validates that the tag belongs to `main`, runs all checks, builds
-Darwin and Linux binaries for ARM64 and AMD64, publishes them with
-`checksums.txt`. It also builds the universal menu bar app with a `kamui` that
-has the same release identity as the formula, signs both with the hardened
-runtime, notarizes and staples it, and publishes `Kamui_VERSION_macos.zip`.
-Finally, `scripts/update-homebrew-tap.rb` writes `kamui-cli.rb` and
-`Casks/kamui.rb` to the tap from this repository's `Formula/kamui-cli.rb` and
-`Casks/kamui.rb` templates. The cask records the archive's SHA-256;
-`checksums.txt` covers only the CLI binaries. Do not update the published
-formula or cask manually before the tag exists.
+The workflow validates that the tag belongs to `main`, runs all checks, and
+builds the CLI for Darwin and Linux on ARM64 and AMD64. It builds the Linux
+app's archives, `Kamui_VERSION_linux_amd64.tar.gz` and `_arm64.tar.gz`, on
+Ubuntu 24.04, which is why they need glibc 2.39. It also builds the universal
+menu bar app with a `kamui` that has the same release identity as the formula,
+signs both with the hardened runtime, and notarizes and staples it as
+`Kamui_VERSION_macos.zip`. It publishes all of these with `checksums.txt`, which
+covers the CLI binaries and both Linux archives. Finally,
+`scripts/update-homebrew-tap.rb` writes `kamui-cli.rb` and `Casks/kamui.rb` to
+the tap from this repository's `Formula/kamui-cli.rb` and `Casks/kamui.rb`
+templates. The cask records the macOS archive's SHA-256, which `checksums.txt`
+leaves out. Do not update the published formula or cask manually before the tag
+exists.
 
-Maintainers can reproduce all release binaries with:
+Maintainers can reproduce the release's CLI binaries with:
 
 ```sh
 KAMUI_BUILD_COMMIT=$(git rev-parse HEAD) \
@@ -357,8 +447,8 @@ make package VERSION=0.0.1
 
 `make linux-app VERSION=0.0.1` builds the Linux app's archive,
 `dist/Kamui_0.0.1_linux_amd64.tar.gz` or `_arm64.tar.gz` for the machine it
-runs on. `packaging/arch/` holds a recipe for Arch Linux. Kamui isn't published
-to the AUR.
+runs on. `packaging/arch/` holds the recipe for
+[the Arch package](#arch-linux-and-omarchy), which no workflow publishes.
 
 The Go binaries use `-trimpath`, omit VCS stamping, and clear the Go build ID.
 Identical source, Go toolchain, version, commit, and date inputs produce

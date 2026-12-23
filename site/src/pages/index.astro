@@ -12,6 +12,7 @@ const docs = {
   menuBarApp: await docHref("menu-bar-app"),
   linuxApp: await docHref("linux-app"),
   linuxPrerequisites: await docHref("install", "prerequisites"),
+  linuxArchive: await docHref("install", "from-a-release-archive"),
   linuxCli: await docHref("install", "linux-cli-only"),
   browser: await docHref("how-it-works", "the-dedicated-browser"),
 };
@@ -166,14 +167,22 @@ To disconnect, run: kamui stop foo</pre>
 
     <h3 id="install-linux" class={`mt-10 scroll-mt-16 ${heading}`}>Linux: app and CLI</h3>
     <div class="code-block mt-3">
-      <pre><span class="p">$ </span>git clone https://github.com/narasaka/kamui
+      <pre><span class="c"># Arch or Omarchy: build a pacman package</span>
+<span class="p">$ </span>git clone https://github.com/narasaka/kamui
+<span class="p">$ </span>cd kamui/packaging/arch
+<span class="p">$ </span>makepkg -si</pre>
+    </div>
+    <div class="code-block mt-3">
+      <pre><span class="c"># elsewhere: build into ~/.local</span>
+<span class="p">$ </span>git clone https://github.com/narasaka/kamui
 <span class="p">$ </span>cd kamui
-<span class="c"># builds both and installs them into ~/.local</span>
 <span class="p">$ </span>make install-linux-app</pre>
     </div>
     <p class="mt-3 text-[var(--text-muted)]">
-      No release carries the Linux app yet, so this builds it from source. You need Go, Rust, and a few system libraries.
-      <a class={link} href={docs.linuxPrerequisites}>Prerequisites<Icon name="arrow-right" class="h-2.5 w-2.5" /></a>
+      <code>makepkg</code> gets what it needs from pacman. Elsewhere, first install Go, Rust, and a few
+      <a class={link} href={docs.linuxPrerequisites}>system libraries<Icon name="arrow-right" class="h-2.5 w-2.5" /></a>.
+      Releases that include the Linux app also have
+      <a class={link} href={docs.linuxArchive}>an archive to unpack<Icon name="arrow-right" class="h-2.5 w-2.5" /></a>.
     </p>
 
     <h3 id="install-linux-cli" class={`mt-10 scroll-mt-16 ${heading}`}>Linux: CLI only</h3>

@@ -83,13 +83,13 @@ background controller, which ends its other sessions.
 ## Troubleshooting
 
 - **The app doesn't find `kamui`, or uses the wrong one.** Run
-  `command -v kamui`. If `~/.local/bin` isn't on your `PATH`, add it in your
-  login shell's profile, then log out and back in.
+  `command -v kamui`. If you installed into `~/.local` and `~/.local/bin` isn't
+  on your `PATH`, add it in your login shell's profile, then log out and back in.
 - **The app reports a controller from another build.** Two `kamui` installs
   are taking turns. Keep one; see
   [replacing another install](install.md#replacing-another-install).
 - **The window doesn't open.** Run `kamui-app` in a terminal to see why. A
-  missing `libxkbcommon-x11` or Vulkan driver is the usual cause; see
+  missing library or Vulkan driver is the usual cause; see
   [prerequisites](install.md#prerequisites).
 - **Open does nothing.** The app opens links with `xdg-open`, from the
   `xdg-utils` package.

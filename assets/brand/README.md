@@ -1,8 +1,9 @@
 # Kamui brand assets
 
 Exports of the Kamui icon: a three-armed vortex collapsing into a dark core.
-The macOS app icon is `desktop/Resources/AppIcon.icns`; the files here are for
-the web, documentation, and press.
+The macOS app icon is `desktop/Resources/AppIcon.icns`. The Linux app
+installs `icon.svg` and the `icon-*.png` files up to 512 px from here; the rest
+are for the web, documentation, and press.
 
 | File | Use |
 | --- | --- |
