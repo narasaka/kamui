@@ -26,26 +26,31 @@ const HEADLESS: [&str; 7] = [
     "--trace",
 ];
 
-/// Whether Rune gets the command line. It reads only text and panics on
-/// anything else, so an argument that isn't text leaves it to Kamui.
-fn is_headless(arguments: impl Iterator<Item = OsString>) -> bool {
-    let text: Result<Vec<String>, _> = arguments.map(OsString::into_string).collect();
-    text.is_ok_and(|text| text.iter().any(|a| HEADLESS.contains(&a.as_str())))
+/// The command line for Rune, when it asks for a headless render. Rune reads
+/// only text, so one with an argument that isn't text is left to Kamui.
+fn headless(arguments: impl Iterator<Item = OsString>) -> Option<Vec<String>> {
+    let text: Vec<String> = arguments
+        .map(OsString::into_string)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    text.iter()
+        .any(|a| HEADLESS.contains(&a.as_str()))
+        .then_some(text)
 }
 
 pub fn run() -> ExitCode {
-    let headless = is_headless(std::env::args_os().skip(1));
-    #[cfg(target_os = "macos")]
-    if !headless {
+    let Some(arguments) = headless(std::env::args_os().skip(1)) else {
+        #[cfg(target_os = "macos")]
         mac::run();
-        return ExitCode::SUCCESS;
-    }
-    #[cfg(target_os = "linux")]
-    if !headless {
+        #[cfg(target_os = "linux")]
         return linux::run();
-    }
-    // `--window toast` renders the toast; the window is the default.
-    rune::run_windows(|_| {
+        #[cfg(not(target_os = "linux"))]
+        return ExitCode::SUCCESS;
+    };
+    // Rune would read the process's own arguments otherwise, and panic on a
+    // path to the executable that isn't text. `--window toast` renders the
+    // toast; the window is the default.
+    rune::run_windows_with_args(rune::RunOptions::default(), arguments, |_| {
         [
             rune::WindowSpec::new("main", ui::spec()).boxed(),
             rune::WindowSpec::new("toast", ui::toast::spec()).boxed(),
@@ -62,9 +67,12 @@ mod tests {
     #[test]
     fn arguments_that_are_not_text_do_not_reach_rune() {
         let bytes = || OsString::from_vec(vec![b'-', 0xff]);
-        assert!(is_headless(["out.png".into(), "--snap".into()].into_iter()));
-        assert!(!is_headless(["--background".into()].into_iter()));
-        assert!(!is_headless([bytes()].into_iter()));
-        assert!(!is_headless([bytes(), "--snap".into()].into_iter()));
+        assert_eq!(
+            headless(["out.png".into(), "--snap".into()].into_iter()),
+            Some(vec!["out.png".into(), "--snap".into()])
+        );
+        assert_eq!(headless(["--background".into()].into_iter()), None);
+        assert_eq!(headless([bytes()].into_iter()), None);
+        assert_eq!(headless([bytes(), "--snap".into()].into_iter()), None);
     }
 }

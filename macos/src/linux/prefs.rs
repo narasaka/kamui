@@ -7,9 +7,11 @@
 //! can't be done the settings last until Kamui quits.
 
 use std::cell::RefCell;
+use std::io;
 use std::path::Path;
 
 use rune::prefs::{Prefs as Store, PrefsError};
+use serde_json::Value;
 
 use super::private_directory;
 use crate::core::destination;
@@ -27,10 +29,7 @@ impl Prefs {
         Self::new(match private_directory(directory) {
             Ok(()) => Store::at(directory.join("prefs.json")),
             Err(error) => {
-                eprintln!(
-                    "kamui-app: settings will not be saved: {} can't be made private: {error}",
-                    directory.display()
-                );
+                not_saved(directory, &error);
                 Store::memory()
             }
         })
@@ -46,14 +45,13 @@ impl Prefs {
         let mut store = self.0.borrow_mut();
         // Rune would make a directory that has gone since with the usual,
         // open permissions.
-        let private = store
-            .path()
-            .and_then(Path::parent)
-            .map_or(Ok(()), private_directory);
-        if let Err(error) = private
-            .map_err(PrefsError::Io)
-            .and_then(|()| change(&mut store))
+        if let Some(directory) = store.path().and_then(Path::parent)
+            && let Err(error) = private_directory(directory)
         {
+            not_saved(directory, &error);
+            *store = in_memory(&store);
+        }
+        if let Err(error) = change(&mut store) {
             eprintln!("kamui-app: {error}");
         }
     }
@@ -100,6 +98,24 @@ impl Prefs {
     pub fn set_recents(&self, recents: &[String]) {
         self.save(|store| store.set(RECENTS, recents));
     }
+}
+
+fn not_saved(directory: &Path, error: &io::Error) {
+    eprintln!(
+        "kamui-app: settings will not be saved: {} can't be made private: {error}",
+        directory.display()
+    );
+}
+
+/// The settings in `store`, kept only until Kamui quits.
+fn in_memory(store: &Store) -> Store {
+    let mut kept = Store::memory();
+    for key in [EXECUTABLE, ONBOARDED, RECENTS] {
+        if let Some(value) = store.get::<Value>(key) {
+            kept.set(key, &value).expect("nothing is written");
+        }
+    }
+    kept
 }
 
 #[cfg(test)]
@@ -164,6 +180,33 @@ mod tests {
         assert_eq!(prefs.recents(), ["a@b"], "kept until Kamui quits");
         assert_eq!(mode(&elsewhere), 0o755);
         assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn settings_hold_when_the_directory_is_lost_meanwhile() {
+        let root = tempfile::tempdir().unwrap();
+        let (directory, moved) = (root.path().join("kamui"), root.path().join("moved"));
+        let prefs = Prefs::open(&directory);
+        prefs.set_executable(Some("/opt/kamui"));
+        prefs.set_onboarded(true);
+        prefs.set_recents(&["a@b".into()]);
+
+        std::fs::rename(&directory, &moved).unwrap();
+        std::fs::write(&directory, "someone else's").unwrap();
+        std::fs::set_permissions(&directory, Permissions::from_mode(0o644)).unwrap();
+        let saved = std::fs::read(moved.join("prefs.json")).unwrap();
+
+        prefs.set_recents(&["c".into(), "a@b".into()]);
+        assert_eq!(prefs.recents(), ["c", "a@b"], "the change that found out");
+        assert_eq!(prefs.executable().as_deref(), Some("/opt/kamui"));
+        assert!(prefs.onboarded());
+        prefs.set_executable(None);
+        assert_eq!(prefs.executable(), None, "and those after it");
+
+        assert_eq!(std::fs::read(&directory).unwrap(), b"someone else's");
+        assert_eq!(mode(&directory), 0o644);
+        assert_eq!(std::fs::read(moved.join("prefs.json")).unwrap(), saved);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
     }
 
     #[test]

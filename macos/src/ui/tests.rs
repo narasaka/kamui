@@ -108,9 +108,14 @@ fn words(rt: &Runtime<Model>) -> String {
 }
 
 #[test]
-fn every_scene_draws_in_both_appearances() {
+fn every_scene_draws_in_both_appearances_on_both_platforms() {
     for (name, scene) in scenes::SCENES {
-        for (dark, platform) in [(false, Platform::Mac), (true, Platform::Linux)] {
+        for (dark, platform) in [
+            (false, Platform::Mac),
+            (true, Platform::Mac),
+            (false, Platform::Linux),
+            (true, Platform::Linux),
+        ] {
             let mut m = scenes::fixture();
             scenes::on(&mut m, platform);
             scene(&mut m);
